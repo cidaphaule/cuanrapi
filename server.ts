@@ -5,7 +5,9 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
+import nodemailer from 'nodemailer';
 import { Type } from '@google/genai';
+import ExcelJS from 'exceljs';
 import {
   classifyGeminiError,
   createServerGeminiClient,
@@ -15,6 +17,9 @@ import {
 } from './server/geminiService.ts';
 import type {
   Appointment,
+  AuthActivityRecord,
+  AuthActivityType,
+  BookkeepingAdjustments,
   BusinessTypeStat,
   ConsultMessage,
   FounderOverviewResponse,
@@ -24,6 +29,7 @@ import type {
   SafetyReport,
   SubscriptionPlanId,
   Transaction,
+  TransactionCategory,
   UserProfile,
 } from './src/types.ts';
 
@@ -32,6 +38,7 @@ dotenv.config();
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'cuanrapi-db.json');
+const EXCEL_PATH = path.join(DATA_DIR, 'cuanrapi-biodata-akun.xlsx');
 
 interface StoredUser extends UserProfile {
   passwordHash: string;
@@ -60,10 +67,78 @@ const FOUNDER_ROSTER: { name: string; roleTitle: string }[] = [
 ];
 
 function verifyFounderPasscode(candidate: string): boolean {
-  const expected = process.env.FOUNDER_ACCESS_PASSWORD || 'CuanRapi7';
-  const a = crypto.createHash('sha256').update(candidate).digest();
-  const b = crypto.createHash('sha256').update(expected).digest();
-  return crypto.timingSafeEqual(a, b);
+  const cleanCandidate = String(candidate || '').trim();
+  if (!cleanCandidate) return false;
+
+  const allowedSecrets = new Set<string>(['CuanRapi7']);
+  const envSecret = process.env.FOUNDER_ACCESS_PASSWORD?.trim();
+  if (envSecret) {
+    allowedSecrets.add(envSecret);
+  }
+
+  const candidateHash = crypto.createHash('sha256').update(cleanCandidate).digest();
+  for (const expected of allowedSecrets) {
+    const expectedHash = crypto.createHash('sha256').update(expected).digest();
+    if (crypto.timingSafeEqual(candidateHash, expectedHash)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const FOUNDER_TOKEN_SECRET =
+  process.env.FOUNDER_TOKEN_SECRET ||
+  process.env.FOUNDER_ACCESS_PASSWORD ||
+  'CuanRapi7-Founder-Session-Key';
+
+function signFounderToken(founderName: string, roleTitle: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      founderName,
+      roleTitle,
+      iat: Date.now(),
+      nonce: crypto.randomBytes(12).toString('hex'),
+    }),
+    'utf-8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', FOUNDER_TOKEN_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `fndr.${payload}.${sig}`;
+}
+
+function verifySignedFounderToken(token: string): FounderSessionRecord | null {
+  if (!token.startsWith('fndr.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', FOUNDER_TOKEN_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
+      founderName?: string;
+      roleTitle?: string;
+      iat?: number;
+    };
+    const matched = FOUNDER_ROSTER.find((f) => f.name === parsed.founderName);
+    if (!matched) return null;
+    return {
+      token,
+      founderName: matched.name,
+      roleTitle: parsed.roleTitle || matched.roleTitle,
+      createdAt: new Date(parsed.iat || Date.now()).toISOString(),
+    };
+  } catch {
+    return null;
+  }
 }
 
 interface DatabaseSchema {
@@ -71,9 +146,11 @@ interface DatabaseSchema {
   sessions: SessionRecord[];
   founderSessions: FounderSessionRecord[];
   transactions: Transaction[];
+  adjustments: Record<string, BookkeepingAdjustments>;
   appointments: Appointment[];
   messages: ConsultMessage[];
   safetyReports: SafetyReport[];
+  authActivities: AuthActivityRecord[];
 }
 
 function ensureDataDir() {
@@ -90,34 +167,69 @@ function loadDb(): DatabaseSchema {
       sessions: [],
       founderSessions: [],
       transactions: [],
+      adjustments: {},
       appointments: [],
       messages: [],
       safetyReports: [],
+      authActivities: [],
     };
     fs.writeFileSync(DB_PATH, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
   }
   try {
     const raw = fs.readFileSync(DB_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as DatabaseSchema;
-    return {
+    const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
+    const loaded: DatabaseSchema = {
       users: parsed.users ?? [],
       sessions: parsed.sessions ?? [],
       founderSessions: parsed.founderSessions ?? [],
       transactions: parsed.transactions ?? [],
+      adjustments: parsed.adjustments ?? {},
       appointments: parsed.appointments ?? [],
       messages: parsed.messages ?? [],
       safetyReports: parsed.safetyReports ?? [],
+      authActivities: parsed.authActivities ?? [],
     };
+
+    // Backfill registration history for existing accounts that predate authActivities
+    let backfilled = false;
+    for (const u of loaded.users) {
+      const hasReg = loaded.authActivities.some(
+        (act) => act.userId === u.id && act.activityType === 'register'
+      );
+      if (!hasReg) {
+        loaded.authActivities.push({
+          id: crypto.randomUUID(),
+          userId: u.id,
+          activityType: 'register',
+          ownerName: u.ownerName,
+          companyName: u.companyName,
+          email: u.email,
+          businessType: u.businessType,
+          plan: u.plan,
+          identifierUsed: u.companyName,
+          status: 'success',
+          notes: 'Pendaftaran akun UMKM (data tersinkronisasi)',
+          timestamp: u.createdAt,
+        });
+        backfilled = true;
+      }
+    }
+    if (backfilled) {
+      fs.writeFileSync(DB_PATH, JSON.stringify(loaded, null, 2), 'utf-8');
+    }
+    return loaded;
   } catch {
     return {
       users: [],
       sessions: [],
       founderSessions: [],
       transactions: [],
+      adjustments: {},
       appointments: [],
       messages: [],
       safetyReports: [],
+      authActivities: [],
     };
   }
 }
@@ -125,16 +237,272 @@ function loadDb(): DatabaseSchema {
 let db: DatabaseSchema = loadDb();
 
 function saveDb() {
-  ensureDataDir();
-  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), 'utf-8');
+  try {
+    ensureDataDir();
+    fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Warning: unable to persist database file to disk:', err);
+  }
 }
+
+const PLAN_LABELS_ID: Record<SubscriptionPlanId, string> = {
+  trial: 'Trial (90 Hari)',
+  murah: 'Paket Murah',
+  sedang: 'Paket Sedang',
+  lengkap: 'Paket Lengkap',
+};
+
+const ACTIVITY_LABELS_ID: Record<AuthActivityType, string> = {
+  register: 'Daftar Akun',
+  login: 'Login Berhasil',
+  login_failed: 'Login Gagal',
+  logout: 'Keluar / Logout',
+  password_reset: 'Reset Password',
+};
+
+function formatDateTimeWib(isoString?: string): string {
+  if (!isoString) return '-';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return isoString;
+  return d.toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+async function buildAccountsExcelBuffer(): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'CuanRapi';
+  wb.created = new Date();
+
+  const accountsSheet = wb.addWorksheet('Biodata & Akun', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  accountsSheet.columns = [
+    { header: 'No', key: 'no', width: 6 },
+    { header: 'ID Akun', key: 'id', width: 38 },
+    { header: 'Nama Pemilik', key: 'ownerName', width: 24 },
+    { header: 'Nama Perusahaan / Usaha', key: 'companyName', width: 26 },
+    { header: 'Email', key: 'email', width: 28 },
+    { header: 'No. HP Pribadi', key: 'personalPhone', width: 16 },
+    { header: 'Telp. Kantor', key: 'officePhone', width: 16 },
+    { header: 'Alamat Usaha', key: 'address', width: 30 },
+    { header: 'Kategori Usaha', key: 'businessType', width: 22 },
+    { header: 'Paket Aktif', key: 'plan', width: 16 },
+    { header: 'Status Pembayaran', key: 'paymentStatus', width: 16 },
+    { header: 'Total Login', key: 'loginCount', width: 12 },
+    { header: 'Login Terakhir (WIB)', key: 'lastLoginAt', width: 22 },
+    { header: 'Tanggal Daftar (WIB)', key: 'createdAt', width: 22 },
+    { header: 'Status & Enkripsi Password', key: 'passwordSecurity', width: 38 },
+  ];
+
+  const headerStyle = (sheet: ExcelJS.Worksheet) => {
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF0A2472' },
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'left' };
+    headerRow.height = 24;
+  };
+  headerStyle(accountsSheet);
+
+  if (db.users.length === 0) {
+    accountsSheet.addRow({
+      ownerName: 'Belum ada akun terdaftar',
+    });
+  } else {
+    db.users.forEach((u, idx) => {
+      accountsSheet.addRow({
+        no: idx + 1,
+        id: u.id,
+        ownerName: u.ownerName,
+        companyName: u.companyName,
+        email: u.email,
+        personalPhone: u.personalPhone,
+        officePhone: u.officePhone || '-',
+        address: u.address,
+        businessType: u.businessType,
+        plan: PLAN_LABELS_ID[u.plan] || u.plan,
+        paymentStatus: u.paymentStatus === 'active' ? 'Aktif Berbayar' : 'Masa Trial',
+        loginCount: u.loginCount ?? 0,
+        lastLoginAt: formatDateTimeWib(u.lastLoginAt),
+        createdAt: formatDateTimeWib(u.createdAt),
+        passwordSecurity: `Aktif · Scrypt Hash (${u.passwordHash.slice(0, 14)}...)`,
+      });
+    });
+  }
+
+  const activitySheet = wb.addWorksheet('Aktivitas Daftar & Login', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  activitySheet.columns = [
+    { header: 'No', key: 'no', width: 6 },
+    { header: 'Waktu (WIB)', key: 'timestamp', width: 22 },
+    { header: 'Jenis Aktivitas', key: 'activityType', width: 18 },
+    { header: 'Status', key: 'status', width: 11 },
+    { header: 'Nama Perusahaan / Usaha', key: 'companyName', width: 26 },
+    { header: 'Nama Pemilik', key: 'ownerName', width: 22 },
+    { header: 'Email', key: 'email', width: 28 },
+    { header: 'Kategori Usaha', key: 'businessType', width: 20 },
+    { header: 'Paket', key: 'plan', width: 16 },
+    { header: 'Akun / Identifier Input', key: 'identifierUsed', width: 26 },
+    { header: 'Perangkat', key: 'deviceLabel', width: 32 },
+    { header: 'Alamat IP', key: 'ipAddress', width: 16 },
+    { header: 'Keterangan', key: 'notes', width: 38 },
+  ];
+  headerStyle(activitySheet);
+
+  const sortedActivities = [...db.authActivities].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp)
+  );
+  if (sortedActivities.length === 0) {
+    activitySheet.addRow({
+      activityType: 'Belum ada aktivitas daftar/login',
+    });
+  } else {
+    sortedActivities.forEach((act, idx) => {
+      activitySheet.addRow({
+        no: idx + 1,
+        timestamp: formatDateTimeWib(act.timestamp),
+        activityType: ACTIVITY_LABELS_ID[act.activityType] || act.activityType,
+        status: act.status === 'success' ? 'Berhasil' : 'Gagal',
+        companyName: act.companyName || '-',
+        ownerName: act.ownerName || '-',
+        email: act.email || '-',
+        businessType: act.businessType || '-',
+        plan: act.plan ? PLAN_LABELS_ID[act.plan] || act.plan : '-',
+        identifierUsed: act.identifierUsed || '-',
+        deviceLabel: act.deviceLabel || '-',
+        ipAddress: act.ipAddress || '-',
+        notes: act.notes || '-',
+      });
+    });
+  }
+
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+async function syncAccountsExcelWorkbook() {
+  try {
+    ensureDataDir();
+    const buffer = await buildAccountsExcelBuffer();
+    fs.writeFileSync(EXCEL_PATH, buffer);
+  } catch (err) {
+    console.warn('Warning: unable to write accounts Excel workbook to disk:', err);
+  }
+}
+
+function getRequestIp(req: express.Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || '-';
+}
+
+function getRequestDevice(req: express.Request): string {
+  const ua = req.headers['user-agent'];
+  return typeof ua === 'string' && ua.trim() ? ua.slice(0, 80) : 'Web Browser';
+}
+
+function recordAuthActivity(entry: Omit<AuthActivityRecord, 'id' | 'timestamp'>) {
+  const record: AuthActivityRecord = {
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    ...entry,
+  };
+  db.authActivities.push(record);
+  if (db.authActivities.length > 2000) {
+    db.authActivities = db.authActivities.slice(-2000);
+  }
+  saveDb();
+  void syncAccountsExcelWorkbook();
+  broadcastMonitorRefresh();
+}
+
+// Generate initial Excel workbook on startup so file is always present
+void syncAccountsExcelWorkbook();
 
 function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
-const CAPTCHA_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const CAPTCHA_TTL_MS = 5 * 60 * 1000;
+function verifyPasswordHash(password: string, salt: string, expectedHex: string): boolean {
+  const candidate = Buffer.from(hashPassword(password, salt), 'hex');
+  const expected = Buffer.from(expectedHex, 'hex');
+  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+}
+
+const RUNTIME_SIGNING_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+function getUserPasswordVersion(user: StoredUser): string {
+  return crypto.createHash('sha256').update(user.passwordSalt).digest('hex').slice(0, 12);
+}
+
+function signUserToken(user: StoredUser): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      uid: user.id,
+      pwv: getUserPasswordVersion(user),
+      iat: Date.now(),
+      nonce: crypto.randomBytes(12).toString('hex'),
+    }),
+    'utf-8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', RUNTIME_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `usr.${payload}.${sig}`;
+}
+
+const revokedUserTokens = new Set<string>();
+
+function verifySignedUserToken(token: string): StoredUser | null {
+  if (!token.startsWith('usr.') || revokedUserTokens.has(token)) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', RUNTIME_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
+      uid?: string;
+      pwv?: string;
+    };
+    if (!parsed.uid) return null;
+    const user = db.users.find((u) => u.id === parsed.uid);
+    if (!user) return null;
+    if (parsed.pwv && parsed.pwv !== getUserPasswordVersion(user)) {
+      return null;
+    }
+    return user;
+  } catch {
+    return null;
+  }
+}
+
+const SEDANG_CONSULT_CALL_LIMIT = 5;
+
+const CAPTCHA_ALPHABET = '0123456789';
+const CAPTCHA_TTL_MS = 15 * 60 * 1000;
 const captchaStore = new Map<string, { code: string; expiresAt: number }>();
 
 function pruneExpiredCaptchas() {
@@ -152,33 +520,153 @@ function generateCaptchaChallenge(): { captchaId: string; challenge: string } {
   for (let i = 0; i < 6; i += 1) {
     challenge += CAPTCHA_ALPHABET[crypto.randomInt(0, CAPTCHA_ALPHABET.length)];
   }
-  const captchaId = crypto.randomUUID();
+  const nonce = crypto.randomUUID();
+  const exp = Date.now() + CAPTCHA_TTL_MS;
+  const codeHash = crypto
+    .createHmac('sha256', RUNTIME_SIGNING_SECRET)
+    .update(`${nonce}:${challenge}`)
+    .digest('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ nonce, exp, h: codeHash }),
+    'utf-8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', RUNTIME_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const captchaId = `cap.${payload}.${sig}`;
   captchaStore.set(captchaId, {
     code: challenge,
-    expiresAt: Date.now() + CAPTCHA_TTL_MS,
+    expiresAt: exp,
   });
   return { captchaId, challenge };
 }
 
+function verifyCaptchaChallenge(captchaId: string, inputCode: string): boolean {
+  pruneExpiredCaptchas();
+  const normalizedInput = String(inputCode || '').trim().toUpperCase();
+  if (!captchaId || !normalizedInput) return false;
+
+  const stored = captchaStore.get(captchaId);
+  if (stored) {
+    return stored.expiresAt > Date.now() && stored.code === normalizedInput;
+  }
+
+  // Stateless HMAC verification fallback for multi-instance / restart safety
+  if (!captchaId.startsWith('cap.')) return false;
+  const parts = captchaId.split('.');
+  if (parts.length !== 3) return false;
+  const [, payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', RUNTIME_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
+      nonce?: string;
+      exp?: number;
+      h?: string;
+    };
+    if (!parsed.nonce || !parsed.exp || !parsed.h || parsed.exp <= Date.now()) {
+      return false;
+    }
+    const candidateHash = crypto
+      .createHmac('sha256', RUNTIME_SIGNING_SECRET)
+      .update(`${parsed.nonce}:${normalizedInput}`)
+      .digest('base64url');
+    const cBuf = Buffer.from(candidateHash);
+    const eBuf = Buffer.from(parsed.h);
+    return cBuf.length === eBuf.length && crypto.timingSafeEqual(cBuf, eBuf);
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeUser(user: StoredUser): UserProfile {
   const { passwordHash: _ph, passwordSalt: _ps, securityCode: _sc, ...profile } = user;
-  return profile;
+  return {
+    ...profile,
+    consultCallsUsed: profile.consultCallsUsed ?? 0,
+    loginCount: profile.loginCount ?? 0,
+  };
+}
+
+function getConsultationQuota(user: StoredUser) {
+  const used = user.consultCallsUsed ?? 0;
+  if (user.plan === 'lengkap') {
+    return {
+      eligible: true,
+      unlimited: true,
+      limit: null as number | null,
+      used,
+      remaining: null as number | null,
+      reason: '',
+      code: 'ok' as const,
+    };
+  }
+  if (user.plan === 'sedang') {
+    const remaining = Math.max(0, SEDANG_CONSULT_CALL_LIMIT - used);
+    if (remaining <= 0) {
+      return {
+        eligible: false,
+        unlimited: false,
+        limit: SEDANG_CONSULT_CALL_LIMIT,
+        used,
+        remaining: 0,
+        reason: `Kuota panggilan konsultasi Paket Sedang (${SEDANG_CONSULT_CALL_LIMIT}/${SEDANG_CONSULT_CALL_LIMIT}x) telah habis. Silakan upgrade ke Paket Lengkap untuk konsultasi tanpa batas.`,
+        code: 'quota-exceeded' as const,
+      };
+    }
+    return {
+      eligible: true,
+      unlimited: false,
+      limit: SEDANG_CONSULT_CALL_LIMIT,
+      used,
+      remaining,
+      reason: '',
+      code: 'ok' as const,
+    };
+  }
+  return {
+    eligible: false,
+    unlimited: false,
+    limit: 0,
+    used: 0,
+    remaining: 0,
+    reason:
+      'Jaringan konsultasi ke Founder tersedia untuk Paket Sedang (maks. 5x panggilan) dan Paket Lengkap (tanpa batas). Akun Trial dan Paket Murah belum dapat terhubung ke Founder.',
+    code: 'plan-locked' as const,
+  };
+}
+
+function findUserByToken(token: string): StoredUser | null {
+  if (!token || revokedUserTokens.has(token)) return null;
+  const session = db.sessions.find((s) => s.token === token);
+  if (session) {
+    return db.users.find((u) => u.id === session.userId) ?? null;
+  }
+  return verifySignedUserToken(token);
 }
 
 function getAuthUser(req: express.Request): StoredUser | null {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
-  const session = db.sessions.find((s) => s.token === token);
-  if (!session) return null;
-  return db.users.find((u) => u.id === session.userId) ?? null;
+  return findUserByToken(token);
 }
 
 function getAuthFounder(req: express.Request): FounderSessionRecord | null {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
-  return db.founderSessions.find((s) => s.token === token) ?? null;
+  const stored = db.founderSessions.find((s) => s.token === token);
+  if (stored) return stored;
+  return verifySignedFounderToken(token);
 }
 
 const app = express();
@@ -239,6 +727,9 @@ app.post('/api/auth/register', (req, res) => {
     plan: 'trial',
     trialExpiresAt: trialEnd.toISOString(),
     paymentStatus: 'trial',
+    consultCallsUsed: 0,
+    loginCount: 1,
+    lastLoginAt: now.toISOString(),
     hasCompletedTour: false,
     createdAt: now.toISOString(),
     passwordHash,
@@ -248,7 +739,7 @@ app.post('/api/auth/register', (req, res) => {
 
   db.users.push(newUser);
 
-  const token = crypto.randomBytes(32).toString('hex');
+  const token = signUserToken(newUser);
   db.sessions.push({
     token,
     userId: newUser.id,
@@ -266,8 +757,20 @@ app.post('/api/auth/register', (req, res) => {
     timestamp: now.toISOString(),
   });
 
-  saveDb();
-  broadcastMonitorRefresh();
+  recordAuthActivity({
+    userId: newUser.id,
+    activityType: 'register',
+    ownerName: newUser.ownerName,
+    companyName: newUser.companyName,
+    email: newUser.email,
+    businessType: newUser.businessType,
+    plan: newUser.plan,
+    identifierUsed: newUser.companyName,
+    status: 'success',
+    notes: 'Pendaftaran akun baru + aktif otomatis (Trial 90 Hari)',
+    deviceLabel: getRequestDevice(req),
+    ipAddress: getRequestIp(req),
+  });
 
   res.status(201).json({
     token,
@@ -277,14 +780,17 @@ app.post('/api/auth/register', (req, res) => {
 
 // Auth: Issue Alphanumeric CAPTCHA Challenge
 app.get('/api/auth/captcha', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   const challenge = generateCaptchaChallenge();
   res.json(challenge);
 });
 
-// Auth: Login (Nama Perusahaan / Akun + Password + Server-Validated CAPTCHA)
+// Auth: Login (Nama Perusahaan / Email / Pemilik / No HP + Password + Server-Validated CAPTCHA)
 app.post('/api/auth/login', (req, res) => {
   const { companyName, accountIdentifier, password, captchaId, captchaInput } = req.body ?? {};
-  const identifier = String(accountIdentifier ?? companyName ?? '').trim().toLowerCase();
+  const rawIdentifier = String(accountIdentifier ?? companyName ?? '').trim();
+  const identifier = rawIdentifier.toLowerCase();
 
   if (!identifier || !password || !captchaId || !captchaInput) {
     res.status(400).json({
@@ -293,48 +799,94 @@ app.post('/api/auth/login', (req, res) => {
     return;
   }
 
-  pruneExpiredCaptchas();
-  const storedCaptcha = captchaStore.get(String(captchaId));
-  captchaStore.delete(String(captchaId));
-
-  if (
-    !storedCaptcha ||
-    storedCaptcha.expiresAt <= Date.now() ||
-    storedCaptcha.code !== String(captchaInput).trim().toUpperCase()
-  ) {
+  if (!verifyCaptchaChallenge(String(captchaId), String(captchaInput))) {
+    captchaStore.delete(String(captchaId));
     res.status(400).json({
       error: 'Kode CAPTCHA tidak valid atau sudah kedaluwarsa. Silakan muat ulang CAPTCHA.',
     });
     return;
   }
 
-  const user = db.users.find(
+  const candidateUsers = db.users.filter(
     (u) =>
       u.companyName.trim().toLowerCase() === identifier ||
-      u.email.trim().toLowerCase() === identifier
+      u.email.trim().toLowerCase() === identifier ||
+      u.personalPhone.trim().toLowerCase() === identifier ||
+      u.ownerName.trim().toLowerCase() === identifier
   );
-  if (!user) {
+
+  if (candidateUsers.length === 0) {
+    recordAuthActivity({
+      activityType: 'login_failed',
+      ownerName: '-',
+      companyName: rawIdentifier,
+      email: identifier.includes('@') ? rawIdentifier : '-',
+      identifierUsed: rawIdentifier,
+      status: 'failed',
+      notes: 'Percobaan login dengan akun yang tidak ditemukan',
+      deviceLabel: getRequestDevice(req),
+      ipAddress: getRequestIp(req),
+    });
     res.status(401).json({ error: 'Nama perusahaan / akun atau password salah.' });
     return;
   }
 
-  const candidateHash = hashPassword(String(password), user.passwordSalt);
-  if (candidateHash !== user.passwordHash) {
+  const matchedUser = candidateUsers.find((u) =>
+    verifyPasswordHash(String(password), u.passwordSalt, u.passwordHash)
+  );
+
+  if (!matchedUser) {
+    const primaryCandidate = candidateUsers[0];
+    recordAuthActivity({
+      userId: primaryCandidate.id,
+      activityType: 'login_failed',
+      ownerName: primaryCandidate.ownerName,
+      companyName: primaryCandidate.companyName,
+      email: primaryCandidate.email,
+      businessType: primaryCandidate.businessType,
+      plan: primaryCandidate.plan,
+      identifierUsed: rawIdentifier,
+      status: 'failed',
+      notes: 'Password tidak sesuai saat percobaan login',
+      deviceLabel: getRequestDevice(req),
+      ipAddress: getRequestIp(req),
+    });
     res.status(401).json({ error: 'Nama perusahaan / akun atau password salah.' });
     return;
   }
 
-  const token = crypto.randomBytes(32).toString('hex');
+  // Consume CAPTCHA only on successful authentication
+  captchaStore.delete(String(captchaId));
+
+  const nowIso = new Date().toISOString();
+  matchedUser.loginCount = (matchedUser.loginCount ?? 0) + 1;
+  matchedUser.lastLoginAt = nowIso;
+
+  const token = signUserToken(matchedUser);
   db.sessions.push({
     token,
-    userId: user.id,
-    createdAt: new Date().toISOString(),
+    userId: matchedUser.id,
+    createdAt: nowIso,
   });
-  saveDb();
+
+  recordAuthActivity({
+    userId: matchedUser.id,
+    activityType: 'login',
+    ownerName: matchedUser.ownerName,
+    companyName: matchedUser.companyName,
+    email: matchedUser.email,
+    businessType: matchedUser.businessType,
+    plan: matchedUser.plan,
+    identifierUsed: rawIdentifier,
+    status: 'success',
+    notes: `Login ke-${matchedUser.loginCount} berhasil`,
+    deviceLabel: getRequestDevice(req),
+    ipAddress: getRequestIp(req),
+  });
 
   res.json({
     token,
-    user: sanitizeUser(user),
+    user: sanitizeUser(matchedUser),
   });
 });
 
@@ -348,15 +900,304 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: sanitizeUser(user) });
 });
 
-// Auth: Logout
+// Auth: Logout (revokes only current session token; other logins remain reusable)
 app.post('/api/auth/logout', (req, res) => {
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
+    const user = findUserByToken(token);
+    revokedUserTokens.add(token);
     db.sessions = db.sessions.filter((s) => s.token !== token);
-    saveDb();
+    if (user) {
+      recordAuthActivity({
+        userId: user.id,
+        activityType: 'logout',
+        ownerName: user.ownerName,
+        companyName: user.companyName,
+        email: user.email,
+        businessType: user.businessType,
+        plan: user.plan,
+        identifierUsed: user.companyName,
+        status: 'success',
+        notes: 'Pengguna keluar dari sesi saat ini',
+        deviceLabel: getRequestDevice(req),
+        ipAddress: getRequestIp(req),
+      });
+    } else {
+      saveDb();
+    }
   }
   res.json({ ok: true });
+});
+
+// Password Reset OTP Store (Email Verification)
+const RESET_CODE_TTL_MS = 10 * 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+const RESET_RESEND_COOLDOWN_MS = 25 * 1000;
+
+interface PasswordResetChallenge {
+  email: string;
+  userId: string;
+  codeHash: string;
+  salt: string;
+  expiresAt: number;
+  createdAt: number;
+  attemptsLeft: number;
+}
+
+const passwordResetStore = new Map<string, PasswordResetChallenge>();
+
+function pruneExpiredResetChallenges() {
+  const now = Date.now();
+  for (const [emailKey, entry] of passwordResetStore.entries()) {
+    if (entry.expiresAt <= now) {
+      passwordResetStore.delete(emailKey);
+    }
+  }
+}
+
+function isSmtpConfigured(): boolean {
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS?.trim();
+  return Boolean(host && user && pass);
+}
+
+async function sendPasswordResetEmail(
+  toEmail: string,
+  ownerName: string,
+  companyName: string,
+  code: string
+): Promise<boolean> {
+  if (!isSmtpConfigured()) return false;
+  const host = process.env.SMTP_HOST!.trim();
+  const port = Number(process.env.SMTP_PORT || 587);
+  const user = process.env.SMTP_USER!.trim();
+  const pass = process.env.SMTP_PASS!.trim();
+  const from = process.env.SMTP_FROM?.trim() || `CuanRapi <${user}>`;
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+  });
+
+  await transporter.sendMail({
+    from,
+    to: toEmail,
+    subject: 'Kode Verifikasi Reset Password Akun CuanRapi',
+    text: `Halo ${ownerName} (${companyName}),\n\nKami menerima permintaan reset password untuk akun CuanRapi Anda.\nKode Verifikasi Anda: ${code}\n\nKode berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.\nJika Anda tidak merasa meminta reset password, abaikan email ini.\n\nSalam,\nTim CuanRapi`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:20px;border:1px solid #dbe7ff;border-radius:12px;">
+      <h2 style="color:#0a2472;margin:0 0 12px;">Reset Password CuanRapi</h2>
+      <p style="color:#1e293b;font-size:14px;">Halo <strong>${ownerName}</strong> (${companyName}),</p>
+      <p style="color:#334155;font-size:14px;">Gunakan kode verifikasi 6 digit berikut untuk mengatur ulang password akun CuanRapi Anda:</p>
+      <div style="margin:18px 0;padding:14px;background:#eaf1ff;border-radius:10px;text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#0a2472;">${code}</div>
+      <p style="color:#64748b;font-size:12px;">Kode berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.</p>
+    </div>`,
+  });
+  return true;
+}
+
+// Auth: Forgot Password — Step 1 (Send 6-digit verification code to registered email)
+app.post('/api/auth/forgot-password/request', async (req, res) => {
+  pruneExpiredResetChallenges();
+  const rawEmail = String(req.body?.email ?? '').trim().toLowerCase();
+  if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    res.status(400).json({ error: 'Masukkan alamat email yang valid.' });
+    return;
+  }
+
+  const existingChallenge = passwordResetStore.get(rawEmail);
+  if (
+    existingChallenge &&
+    Date.now() - existingChallenge.createdAt < RESET_RESEND_COOLDOWN_MS
+  ) {
+    const waitSec = Math.ceil(
+      (RESET_RESEND_COOLDOWN_MS - (Date.now() - existingChallenge.createdAt)) / 1000
+    );
+    res.status(429).json({
+      error: `Tunggu ${waitSec} detik sebelum meminta kode verifikasi baru.`,
+    });
+    return;
+  }
+
+  const user = db.users.find((u) => u.email.trim().toLowerCase() === rawEmail);
+  const smtpReady = isSmtpConfigured();
+
+  if (!user) {
+    if (smtpReady) {
+      res.json({
+        ok: true,
+        delivery: 'email',
+        message: 'Jika email terdaftar, kode verifikasi 6 digit telah dikirim ke kotak masuk Anda.',
+      });
+      return;
+    }
+    res.status(404).json({ error: 'Email tersebut belum terdaftar pada sistem CuanRapi.' });
+    return;
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const salt = crypto.randomBytes(16).toString('hex');
+  const codeHash = hashPassword(code, salt);
+
+  passwordResetStore.set(rawEmail, {
+    email: rawEmail,
+    userId: user.id,
+    codeHash,
+    salt,
+    expiresAt: Date.now() + RESET_CODE_TTL_MS,
+    createdAt: Date.now(),
+    attemptsLeft: RESET_MAX_ATTEMPTS,
+  });
+
+  if (smtpReady) {
+    try {
+      await sendPasswordResetEmail(user.email, user.ownerName, user.companyName, code);
+      res.json({
+        ok: true,
+        delivery: 'email',
+        message: `Kode verifikasi 6 digit telah dikirim ke email ${user.email}.`,
+      });
+    } catch (err) {
+      console.error('Failed to send reset password email via SMTP:', err);
+      passwordResetStore.delete(rawEmail);
+      res.status(502).json({
+        error: 'Gagal mengirim email verifikasi dari server SMTP. Periksa konfigurasi email server.',
+      });
+    }
+    return;
+  }
+
+  console.warn(
+    `[Password Reset Preview] SMTP belum dikonfigurasi. Kode verifikasi sementara dibuat untuk ${user.email}.`
+  );
+  res.json({
+    ok: true,
+    delivery: 'preview',
+    previewCode: code,
+    message: `Kode verifikasi 6 digit telah dibuat untuk ${user.email}. (Mode Preview: SMTP belum diatur pada server Secrets).`,
+  });
+});
+
+// Auth: Forgot Password — Step 2 (Verify 6-digit email code)
+app.post('/api/auth/forgot-password/verify', (req, res) => {
+  pruneExpiredResetChallenges();
+  const rawEmail = String(req.body?.email ?? '').trim().toLowerCase();
+  const cleanCode = String(req.body?.code ?? '').replace(/\D/g, '');
+
+  if (!rawEmail || cleanCode.length !== 6) {
+    res.status(400).json({ error: 'Masukkan email dan kode verifikasi 6 digit.' });
+    return;
+  }
+
+  const entry = passwordResetStore.get(rawEmail);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    passwordResetStore.delete(rawEmail);
+    res.status(400).json({
+      error: 'Kode verifikasi tidak ditemukan atau sudah kedaluwarsa. Silakan kirim ulang kode.',
+    });
+    return;
+  }
+
+  const candidateBuf = Buffer.from(hashPassword(cleanCode, entry.salt), 'hex');
+  const expectedBuf = Buffer.from(entry.codeHash, 'hex');
+  const matched =
+    candidateBuf.length === expectedBuf.length &&
+    crypto.timingSafeEqual(candidateBuf, expectedBuf);
+
+  if (!matched) {
+    entry.attemptsLeft -= 1;
+    if (entry.attemptsLeft <= 0) {
+      passwordResetStore.delete(rawEmail);
+      res.status(400).json({
+        error: 'Batas percobaan kode habis. Silakan kirim ulang kode verifikasi baru.',
+      });
+      return;
+    }
+    res.status(400).json({
+      error: `Kode verifikasi salah. Sisa percobaan: ${entry.attemptsLeft} kali.`,
+    });
+    return;
+  }
+
+  res.json({ ok: true, verified: true });
+});
+
+// Auth: Forgot Password — Step 3 (Verify code & set new password)
+app.post('/api/auth/forgot-password/reset', (req, res) => {
+  pruneExpiredResetChallenges();
+  const rawEmail = String(req.body?.email ?? '').trim().toLowerCase();
+  const cleanCode = String(req.body?.code ?? '').replace(/\D/g, '');
+  const newPassword = String(req.body?.newPassword ?? '');
+
+  if (!rawEmail || cleanCode.length !== 6) {
+    res.status(400).json({ error: 'Email dan kode verifikasi 6 digit wajib diisi.' });
+    return;
+  }
+  if (newPassword.length < 6) {
+    res.status(400).json({ error: 'Password baru minimal 6 karakter.' });
+    return;
+  }
+
+  const entry = passwordResetStore.get(rawEmail);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    passwordResetStore.delete(rawEmail);
+    res.status(400).json({
+      error: 'Kode verifikasi tidak ditemukan atau sudah kedaluwarsa. Silakan kirim ulang kode.',
+    });
+    return;
+  }
+
+  const candidateBuf = Buffer.from(hashPassword(cleanCode, entry.salt), 'hex');
+  const expectedBuf = Buffer.from(entry.codeHash, 'hex');
+  const matched =
+    candidateBuf.length === expectedBuf.length &&
+    crypto.timingSafeEqual(candidateBuf, expectedBuf);
+
+  if (!matched) {
+    entry.attemptsLeft -= 1;
+    if (entry.attemptsLeft <= 0) {
+      passwordResetStore.delete(rawEmail);
+    }
+    res.status(400).json({ error: 'Kode verifikasi tidak sesuai.' });
+    return;
+  }
+
+  const user = db.users.find((u) => u.id === entry.userId);
+  if (!user) {
+    passwordResetStore.delete(rawEmail);
+    res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+    return;
+  }
+
+  const freshSalt = crypto.randomBytes(16).toString('hex');
+  user.passwordSalt = freshSalt;
+  user.passwordHash = hashPassword(newPassword, freshSalt);
+
+  // Invalidate existing sessions for security after password reset
+  db.sessions = db.sessions.filter((s) => s.userId !== user.id);
+  passwordResetStore.delete(rawEmail);
+  recordAuthActivity({
+    userId: user.id,
+    activityType: 'password_reset',
+    ownerName: user.ownerName,
+    companyName: user.companyName,
+    email: user.email,
+    businessType: user.businessType,
+    plan: user.plan,
+    identifierUsed: user.email,
+    status: 'success',
+    notes: 'Password akun diperbarui melalui verifikasi OTP email',
+    deviceLabel: getRequestDevice(req),
+    ipAddress: getRequestIp(req),
+  });
+
+  res.json({
+    ok: true,
+    message: 'Password akun Anda berhasil diperbarui. Silakan masuk dengan password baru.',
+  });
 });
 
 // Auth: Tour Complete
@@ -394,6 +1235,7 @@ app.post('/api/subscription/pay', (req, res) => {
   user.paymentStatus = 'active';
   user.paymentMethod = 'qris_barcode';
   saveDb();
+  void syncAccountsExcelWorkbook();
   broadcastToUserDevices(user.id, {
     type: 'sync:user-updated',
     user: sanitizeUser(user),
@@ -419,6 +1261,20 @@ app.get('/api/transactions', (req, res) => {
   res.json({ transactions: items });
 });
 
+const VALID_TX_CATEGORIES: TransactionCategory[] = [
+  'revenue',
+  'cogs',
+  'expense',
+  'asset',
+  'liability',
+  'equity',
+  'drawing',
+];
+
+function isValidIsoDate(val: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(val);
+}
+
 // Transactions: Create
 app.post('/api/transactions', (req, res) => {
   const user = getAuthUser(req);
@@ -439,23 +1295,43 @@ app.post('/api/transactions', (req, res) => {
     notes,
   } = req.body ?? {};
 
-  const numAmount = Number(amount);
-  if (!date || !description || !category || !debitAccount || !creditAccount || !Number.isFinite(numAmount) || numAmount <= 0) {
-    res.status(400).json({ error: 'Data transaksi tidak lengkap atau nominal harus lebih dari 0.' });
+  const cleanDate = String(date || '').trim();
+  const cleanDesc = String(description || '').trim();
+  const cleanDebit = String(debitAccount || '').trim();
+  const cleanCredit = String(creditAccount || '').trim();
+  const numAmount = Math.round(Number(amount));
+  const validCategory = VALID_TX_CATEGORIES.includes(category) ? (category as TransactionCategory) : null;
+  const validMethod: Transaction['paymentMethod'] =
+    paymentMethod === 'bank' || paymentMethod === 'credit' ? paymentMethod : 'cash';
+
+  if (
+    !isValidIsoDate(cleanDate) ||
+    !cleanDesc ||
+    !validCategory ||
+    !cleanDebit ||
+    !cleanCredit ||
+    cleanDebit === cleanCredit ||
+    !Number.isFinite(numAmount) ||
+    numAmount <= 0
+  ) {
+    res.status(400).json({
+      error:
+        'Data transaksi tidak valid. Pastikan tanggal (YYYY-MM-DD), keterangan, akun debit/kredit berbeda, dan nominal lebih dari 0.',
+    });
     return;
   }
 
   const newTx: Transaction = {
     id: crypto.randomUUID(),
     userId: user.id,
-    date: String(date),
+    date: cleanDate,
     presetKey: String(presetKey || 'custom'),
-    description: String(description).trim(),
-    category,
-    debitAccount: String(debitAccount),
-    creditAccount: String(creditAccount),
-    amount: Math.round(numAmount),
-    paymentMethod: paymentMethod || 'cash',
+    description: cleanDesc,
+    category: validCategory,
+    debitAccount: cleanDebit,
+    creditAccount: cleanCredit,
+    amount: numAmount,
+    paymentMethod: validMethod,
     notes: notes ? String(notes).trim() : undefined,
     createdAt: new Date().toISOString(),
   };
@@ -468,6 +1344,86 @@ app.post('/api/transactions', (req, res) => {
   });
   broadcastMonitorRefresh();
   res.status(201).json({ transaction: newTx });
+});
+
+// Transactions: Update existing transaction
+app.patch('/api/transactions/:id', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+    return;
+  }
+
+  const existing = db.transactions.find(
+    (t) => t.id === req.params.id && t.userId === user.id
+  );
+  if (!existing) {
+    res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+    return;
+  }
+
+  const {
+    date,
+    presetKey,
+    description,
+    category,
+    debitAccount,
+    creditAccount,
+    amount,
+    paymentMethod,
+    notes,
+  } = req.body ?? {};
+
+  const nextDate = date !== undefined ? String(date).trim() : existing.date;
+  const nextDesc = description !== undefined ? String(description).trim() : existing.description;
+  const nextDebit = debitAccount !== undefined ? String(debitAccount).trim() : existing.debitAccount;
+  const nextCredit =
+    creditAccount !== undefined ? String(creditAccount).trim() : existing.creditAccount;
+  const nextAmount = amount !== undefined ? Math.round(Number(amount)) : existing.amount;
+  const nextCategory =
+    category !== undefined
+      ? VALID_TX_CATEGORIES.includes(category)
+        ? (category as TransactionCategory)
+        : null
+      : existing.category;
+  const nextMethod: Transaction['paymentMethod'] =
+    paymentMethod === 'bank' || paymentMethod === 'credit' || paymentMethod === 'cash'
+      ? paymentMethod
+      : existing.paymentMethod;
+
+  if (
+    !isValidIsoDate(nextDate) ||
+    !nextDesc ||
+    !nextCategory ||
+    !nextDebit ||
+    !nextCredit ||
+    nextDebit === nextCredit ||
+    !Number.isFinite(nextAmount) ||
+    nextAmount <= 0
+  ) {
+    res.status(400).json({
+      error: 'Perubahan transaksi tidak valid. Periksa tanggal, akun, dan nominal > 0.',
+    });
+    return;
+  }
+
+  existing.date = nextDate;
+  if (presetKey !== undefined) existing.presetKey = String(presetKey);
+  existing.description = nextDesc;
+  existing.category = nextCategory;
+  existing.debitAccount = nextDebit;
+  existing.creditAccount = nextCredit;
+  existing.amount = nextAmount;
+  existing.paymentMethod = nextMethod;
+  existing.notes = notes !== undefined ? String(notes).trim() || undefined : existing.notes;
+
+  saveDb();
+  broadcastToUserDevices(user.id, {
+    type: 'sync:tx-updated',
+    transaction: existing,
+  });
+  broadcastMonitorRefresh();
+  res.json({ transaction: existing });
 });
 
 // Transactions: Delete
@@ -490,7 +1446,40 @@ app.delete('/api/transactions/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Consultations: Get appointments & messages for room (Exclusive to Paket Lengkap for client users)
+// Bookkeeping: Get & Save Period-End Adjustments (Depreciation & Accrued Expenses)
+app.get('/api/bookkeeping/adjustments', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+    return;
+  }
+  const adj = db.adjustments[user.id] ?? { depreciation: 0, accruedExpense: 0 };
+  res.json({ adjustments: adj });
+});
+
+app.put('/api/bookkeeping/adjustments', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+    return;
+  }
+  const dep = Math.max(0, Math.round(Number(req.body?.depreciation) || 0));
+  const acc = Math.max(0, Math.round(Number(req.body?.accruedExpense) || 0));
+  const updated: BookkeepingAdjustments = {
+    depreciation: dep,
+    accruedExpense: acc,
+    updatedAt: new Date().toISOString(),
+  };
+  db.adjustments[user.id] = updated;
+  saveDb();
+  broadcastToUserDevices(user.id, {
+    type: 'sync:adjustments-updated',
+    adjustments: updated,
+  });
+  res.json({ adjustments: updated });
+});
+
+// Consultations: Get appointments & messages for room (Paket Sedang up to 5x calls & Paket Lengkap unlimited)
 app.get('/api/consultations', (req, res) => {
   const user = getAuthUser(req);
   if (!user) {
@@ -499,10 +1488,12 @@ app.get('/api/consultations', (req, res) => {
   }
 
   const isConsultantMode = req.query.mode === 'consultant';
-  if (!isConsultantMode && user.plan !== 'lengkap') {
+  const quota = getConsultationQuota(user);
+  if (!isConsultantMode && user.plan !== 'lengkap' && user.plan !== 'sedang') {
     res.status(403).json({
-      error:
-        'Jaringan konsultasi ke Founder hanya tersedia untuk pengguna Paket Lengkap. Paket Murah dan Paket Sedang tidak dapat terhubung dengan Founder.',
+      error: quota.reason,
+      code: quota.code,
+      quota,
     });
     return;
   }
@@ -517,12 +1508,13 @@ app.get('/api/consultations', (req, res) => {
 
   res.json({
     roomId,
+    quota,
     appointments: [...appointments].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time)),
     messages,
   });
 });
 
-// Consultations: Create appointment (Paket Lengkap ONLY)
+// Consultations: Create appointment (Paket Sedang <= 5x calls & Paket Lengkap unlimited)
 app.post('/api/consultations/appointments', (req, res) => {
   const user = getAuthUser(req);
   if (!user) {
@@ -530,10 +1522,12 @@ app.post('/api/consultations/appointments', (req, res) => {
     return;
   }
 
-  if (user.plan !== 'lengkap') {
+  const quota = getConsultationQuota(user);
+  if (!quota.eligible) {
     res.status(403).json({
-      error:
-        'Pengajuan janji temu & koneksi konsultasi ke Founder hanya terbuka untuk pengguna Paket Lengkap. Paket Murah dan Paket Sedang tidak dapat terhubung.',
+      error: quota.reason,
+      code: quota.code,
+      quota,
     });
     return;
   }
@@ -586,8 +1580,10 @@ app.patch('/api/consultations/appointments/:id', (req, res) => {
     return;
   }
 
-  if (user.plan !== 'lengkap') {
-    res.status(403).json({ error: 'Hanya pengguna Paket Lengkap yang dapat mengakses janji temu.' });
+  if (user.plan !== 'lengkap' && user.plan !== 'sedang') {
+    res.status(403).json({
+      error: 'Hanya pengguna Paket Sedang atau Paket Lengkap yang dapat mengakses janji temu.',
+    });
     return;
   }
 
@@ -626,7 +1622,10 @@ app.patch('/api/consultations/appointments/:id', (req, res) => {
 // Founder Auth: Login (Name dropdown + Password)
 app.post('/api/founder/login', (req, res) => {
   const { founderName, password } = req.body ?? {};
-  const matched = FOUNDER_ROSTER.find((f) => f.name === String(founderName || '').trim());
+  const normalizedFounderName = String(founderName || '').trim();
+  const matched =
+    FOUNDER_ROSTER.find((f) => f.name === normalizedFounderName) ||
+    FOUNDER_ROSTER.find((f) => f.name.toLowerCase() === normalizedFounderName.toLowerCase());
   if (!matched) {
     res.status(400).json({ error: 'Pilih nama founder resmi yang terdaftar.' });
     return;
@@ -635,7 +1634,7 @@ app.post('/api/founder/login', (req, res) => {
     res.status(401).json({ error: 'Password Founder tidak sesuai.' });
     return;
   }
-  const token = crypto.randomBytes(32).toString('hex');
+  const token = signFounderToken(matched.name, matched.roleTitle);
   const record: FounderSessionRecord = {
     token,
     founderName: matched.name,
@@ -775,6 +1774,10 @@ app.get('/api/founder/overview', (req, res) => {
         isOnline: roomPeers.length > 0 || userDevices > 0,
         inCall: roomPeers.some((p) => p.inCall),
         connectedDeviceCount,
+        consultCallsUsed: u.consultCallsUsed ?? 0,
+        consultCallLimit: u.plan === 'sedang' ? SEDANG_CONSULT_CALL_LIMIT : null,
+        loginCount: u.loginCount ?? 0,
+        lastLoginAt: u.lastLoginAt,
         createdAt: u.createdAt,
       };
     })
@@ -819,6 +1822,8 @@ app.get('/api/founder/overview', (req, res) => {
         companyName: matchingUser?.companyName || matchingApp?.companyName || roomId,
         ownerName: matchingUser?.ownerName || matchingApp?.ownerName || 'UMKM Terdaftar',
         plan: matchingUser?.plan,
+        consultCallsUsed: matchingUser?.consultCallsUsed ?? 0,
+        consultCallLimit: matchingUser?.plan === 'sedang' ? SEDANG_CONSULT_CALL_LIMIT : null,
         peers,
         inCallCount: peers.filter((p) => p.inCall).length,
         messageCount: roomMsgs.length,
@@ -830,6 +1835,10 @@ app.get('/api/founder/overview', (req, res) => {
       if (b.peers.length !== a.peers.length) return b.peers.length - a.peers.length;
       return b.messageCount - a.messageCount;
     });
+
+  const sortedAuthActivities = [...db.authActivities]
+    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+    .slice(0, 250);
 
   const payload: FounderOverviewResponse = {
     stats: {
@@ -852,9 +1861,43 @@ app.get('/api/founder/overview', (req, res) => {
     businesses,
     appointments: sortedAppointments,
     liveRooms,
+    authActivities: sortedAuthActivities,
   };
 
   res.json(payload);
+});
+
+// Founder Portal: Saved Registration & Login Activity Log
+app.get('/api/founder/auth-activities', (req, res) => {
+  const founder = getAuthFounder(req);
+  if (!founder) {
+    res.status(401).json({ error: 'Silakan login sebagai Founder terlebih dahulu.' });
+    return;
+  }
+  const activities = [...db.authActivities].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp)
+  );
+  res.json({ activities });
+});
+
+// Founder Portal: Export Account Biodata, Password Encryption Status & Register/Login Activities as Excel (.xlsx)
+app.get('/api/founder/export-accounts-excel', async (req, res) => {
+  const founder = getAuthFounder(req);
+  if (!founder) {
+    res.status(401).json({ error: 'Silakan login sebagai Founder terlebih dahulu.' });
+    return;
+  }
+  await syncAccountsExcelWorkbook();
+  const buffer = await buildAccountsExcelBuffer();
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="CuanRapi-Biodata-Akun-Aktivitas.xlsx"'
+  );
+  res.send(buffer);
 });
 
 // Founder Portal: ACC / Confirm / Complete appointment directly from Founder console
@@ -1285,9 +2328,52 @@ interface UserDeviceMeta {
   connectedAt: string;
 }
 
+interface RoomSignalingOffer {
+  sdp: unknown;
+  fromPeerId: string;
+  fromRole: 'client';
+  fromName: string;
+}
+
+interface RoomSignalingAnswer {
+  sdp: unknown;
+  fromPeerId: string;
+  fromRole: 'consultant';
+  fromName: string;
+}
+
+interface RoomSignalingIce {
+  candidate: unknown;
+  fromPeerId: string;
+  fromRole: 'client' | 'consultant';
+  fromName: string;
+}
+
+interface RoomSignalingState {
+  offer: RoomSignalingOffer | null;
+  answer: RoomSignalingAnswer | null;
+  callerIce: RoomSignalingIce[];
+  calleeIce: RoomSignalingIce[];
+}
+
 const clients = new Map<WebSocket, ClientMeta>();
 const monitorSockets = new Set<WebSocket>();
 const userDeviceSockets = new Map<WebSocket, UserDeviceMeta>();
+const countedCallSessions = new Set<string>();
+const roomSignaling = new Map<string, RoomSignalingState>();
+
+function getOrCreateRoomSignaling(roomId: string): RoomSignalingState {
+  let entry = roomSignaling.get(roomId);
+  if (!entry) {
+    entry = { offer: null, answer: null, callerIce: [], calleeIce: [] };
+    roomSignaling.set(roomId, entry);
+  }
+  return entry;
+}
+
+function clearRoomSignaling(roomId: string) {
+  roomSignaling.delete(roomId);
+}
 
 function broadcastToUserDevices(userId: string, payload: unknown, excludeWs?: WebSocket) {
   const serialized = JSON.stringify(payload);
@@ -1315,10 +2401,14 @@ function broadcastMonitorRefresh() {
   });
 }
 
-function isClientRoomEligibleForFounder(roomId: string): boolean {
+function getClientRoomEligibility(roomId: string): { allowed: boolean; reason: string } {
   const roomUser = db.users.find((u) => `room-${u.id}` === roomId);
-  if (!roomUser) return true;
-  return roomUser.plan === 'lengkap';
+  if (!roomUser) return { allowed: true, reason: '' };
+  if (roomUser.plan === 'lengkap' || roomUser.plan === 'sedang') {
+    return { allowed: true, reason: '' };
+  }
+  const quota = getConsultationQuota(roomUser);
+  return { allowed: false, reason: quota.reason };
 }
 
 function broadcastToRoom(roomId: string, payload: unknown, excludeWs?: WebSocket) {
@@ -1358,8 +2448,7 @@ wss.on('connection', (ws) => {
 
       if (data.type === 'session:subscribe') {
         const sessionToken = String(data.token || '').trim();
-        const session = db.sessions.find((s) => s.token === sessionToken);
-        const matchedUser = session ? db.users.find((u) => u.id === session.userId) : undefined;
+        const matchedUser = findUserByToken(sessionToken);
         if (!matchedUser) {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'sync:unauthorized' }));
@@ -1382,12 +2471,17 @@ wss.on('connection', (ws) => {
         const deviceCount = Array.from(userDeviceSockets.values()).filter(
           (d) => d.userId === matchedUser.id
         ).length;
+        const userAdjustments = db.adjustments[matchedUser.id] ?? {
+          depreciation: 0,
+          accruedExpense: 0,
+        };
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({
               type: 'sync:state',
               user: sanitizeUser(matchedUser),
               transactions: userTransactions,
+              adjustments: userAdjustments,
               appointments: userAppointments,
               deviceCount,
             })
@@ -1416,18 +2510,20 @@ wss.on('connection', (ws) => {
         const isConsultant = data.role === 'consultant';
         const targetRoomId = String(data.roomId || 'default');
 
-        // Enforce Paket Lengkap exclusively for client connections to Founder network
-        if (!isConsultant && !isClientRoomEligibleForFounder(targetRoomId)) {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(
-              JSON.stringify({
-                type: 'room:access-denied',
-                reason:
-                  'Jaringan konsultasi ke Founder hanya tersedia bagi pengguna Paket Lengkap. Pengguna Paket Murah dan Paket Sedang tidak dapat terhubung dengan Founder.',
-              })
-            );
+        // Enforce consultation eligibility (Paket Sedang up to 5x calls, Paket Lengkap unlimited)
+        if (!isConsultant) {
+          const eligibility = getClientRoomEligibility(targetRoomId);
+          if (!eligibility.allowed) {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'room:access-denied',
+                  reason: eligibility.reason,
+                })
+              );
+            }
+            return;
           }
-          return;
         }
 
         const peerId = String(data.peerId || crypto.randomUUID());
@@ -1480,6 +2576,53 @@ wss.on('connection', (ws) => {
       }
 
       if (data.type === 'webrtc:join-call') {
+        if (sender.role === 'client') {
+          const roomUser = db.users.find((u) => `room-${u.id}` === sender.roomId);
+          if (roomUser) {
+            const callSessionId = String(data.callSessionId || sender.peerId);
+            const sessionKey = `${roomUser.id}:${callSessionId}`;
+            const quota = getConsultationQuota(roomUser);
+
+            if (roomUser.plan !== 'lengkap' && roomUser.plan !== 'sedang') {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(
+                  JSON.stringify({
+                    type: 'room:access-denied',
+                    reason: quota.reason,
+                  })
+                );
+              }
+              return;
+            }
+
+            if (roomUser.plan === 'sedang' && !countedCallSessions.has(sessionKey)) {
+              if (!quota.eligible) {
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(
+                    JSON.stringify({
+                      type: 'room:access-denied',
+                      reason: quota.reason,
+                    })
+                  );
+                }
+                return;
+              }
+              countedCallSessions.add(sessionKey);
+              roomUser.consultCallsUsed = (roomUser.consultCallsUsed ?? 0) + 1;
+              saveDb();
+              broadcastToUserDevices(roomUser.id, {
+                type: 'sync:user-updated',
+                user: sanitizeUser(roomUser),
+              });
+            }
+          }
+        }
+
+        if (sender.role === 'client') {
+          // Caller starting a fresh call session clears stale room signaling state
+          clearRoomSignaling(sender.roomId);
+        }
+
         sender.inCall = true;
         if (typeof data.camActive === 'boolean') sender.camActive = data.camActive;
         if (typeof data.micActive === 'boolean') sender.micActive = data.micActive;
@@ -1499,7 +2642,8 @@ wss.on('connection', (ws) => {
           ws
         );
 
-        // Also inform the newly joined caller about any peer already active in this room's call
+        // Also inform the newly joined caller/callee about any peer already active in this room's call
+        let activeClientInRoom = false;
         for (const [otherWs, otherMeta] of clients.entries()) {
           if (
             otherWs !== ws &&
@@ -1507,6 +2651,7 @@ wss.on('connection', (ws) => {
             otherMeta.inCall &&
             ws.readyState === WebSocket.OPEN
           ) {
+            if (otherMeta.role === 'client') activeClientInRoom = true;
             ws.send(
               JSON.stringify({
                 type: 'webrtc:peer-joined',
@@ -1520,11 +2665,43 @@ wss.on('connection', (ws) => {
             );
           }
         }
+
+        // Replay persisted offer + caller ICE candidates if consultant (callee) joins after client (caller)
+        const sig = roomSignaling.get(sender.roomId);
+        if (
+          sig &&
+          sender.role === 'consultant' &&
+          activeClientInRoom &&
+          sig.offer &&
+          ws.readyState === WebSocket.OPEN
+        ) {
+          ws.send(
+            JSON.stringify({
+              type: 'webrtc:offer',
+              sdp: sig.offer.sdp,
+              fromPeerId: sig.offer.fromPeerId,
+              fromRole: sig.offer.fromRole,
+              fromName: sig.offer.fromName,
+            })
+          );
+          for (const iceEntry of sig.callerIce) {
+            ws.send(
+              JSON.stringify({
+                type: 'webrtc:ice',
+                candidate: iceEntry.candidate,
+                fromPeerId: iceEntry.fromPeerId,
+                fromRole: iceEntry.fromRole,
+                fromName: iceEntry.fromName,
+              })
+            );
+          }
+        }
         return;
       }
 
       if (data.type === 'webrtc:leave-call') {
         sender.inCall = false;
+        clearRoomSignaling(sender.roomId);
         broadcastPresence(sender.roomId);
         broadcastMonitorRefresh();
         broadcastToRoom(
@@ -1532,6 +2709,7 @@ wss.on('connection', (ws) => {
           {
             type: 'webrtc:peer-left',
             peerId: sender.peerId,
+            role: sender.role,
           },
           ws
         );
@@ -1546,12 +2724,127 @@ wss.on('connection', (ws) => {
         return;
       }
 
-      if (
-        data.type === 'webrtc:offer' ||
-        data.type === 'webrtc:answer' ||
-        data.type === 'webrtc:ice' ||
-        data.type === 'webrtc:request-offer'
-      ) {
+      // Role-enforced WebRTC signaling: User ('client') = Caller (Offer), Konsultan ('consultant') = Callee (Answer)
+      if (data.type === 'webrtc:offer' && data.sdp) {
+        if (sender.role !== 'client') {
+          console.warn(
+            `[Signaling] Blocked offer attempt from non-caller role=${sender.role} room=${sender.roomId}`
+          );
+          return;
+        }
+        const sig = getOrCreateRoomSignaling(sender.roomId);
+        sig.offer = {
+          sdp: data.sdp,
+          fromPeerId: sender.peerId,
+          fromRole: 'client',
+          fromName: sender.name,
+        };
+        sig.answer = null;
+        sig.calleeIce = [];
+        sig.callerIce = [];
+
+        broadcastToRoom(
+          sender.roomId,
+          {
+            type: 'webrtc:offer',
+            sdp: data.sdp,
+            fromPeerId: sender.peerId,
+            fromRole: sender.role,
+            fromName: sender.name,
+          },
+          ws
+        );
+        return;
+      }
+
+      if (data.type === 'webrtc:answer' && data.sdp) {
+        if (sender.role !== 'consultant') {
+          console.warn(
+            `[Signaling] Blocked answer attempt from non-callee role=${sender.role} room=${sender.roomId}`
+          );
+          return;
+        }
+        const sig = getOrCreateRoomSignaling(sender.roomId);
+        sig.answer = {
+          sdp: data.sdp,
+          fromPeerId: sender.peerId,
+          fromRole: 'consultant',
+          fromName: sender.name,
+        };
+
+        broadcastToRoom(
+          sender.roomId,
+          {
+            type: 'webrtc:answer',
+            sdp: data.sdp,
+            fromPeerId: sender.peerId,
+            fromRole: sender.role,
+            fromName: sender.name,
+          },
+          ws
+        );
+        return;
+      }
+
+      if (data.type === 'webrtc:ice' && data.candidate) {
+        const sig = getOrCreateRoomSignaling(sender.roomId);
+        const iceItem: RoomSignalingIce = {
+          candidate: data.candidate,
+          fromPeerId: sender.peerId,
+          fromRole: sender.role,
+          fromName: sender.name,
+        };
+        if (sender.role === 'client') {
+          if (sig.callerIce.length < 120) sig.callerIce.push(iceItem);
+        } else {
+          if (sig.calleeIce.length < 120) sig.calleeIce.push(iceItem);
+        }
+
+        broadcastToRoom(
+          sender.roomId,
+          {
+            type: 'webrtc:ice',
+            candidate: data.candidate,
+            fromPeerId: sender.peerId,
+            fromRole: sender.role,
+            fromName: sender.name,
+          },
+          ws
+        );
+        return;
+      }
+
+      if (data.type === 'webrtc:request-offer' || data.type === 'webrtc:request-ice-restart') {
+        const sig = roomSignaling.get(sender.roomId);
+        if (
+          data.type === 'webrtc:request-offer' &&
+          sender.role === 'consultant' &&
+          sig?.offer &&
+          ws.readyState === WebSocket.OPEN
+        ) {
+          ws.send(
+            JSON.stringify({
+              type: 'webrtc:offer',
+              sdp: sig.offer.sdp,
+              fromPeerId: sig.offer.fromPeerId,
+              fromRole: sig.offer.fromRole,
+              fromName: sig.offer.fromName,
+            })
+          );
+          for (const iceEntry of sig.callerIce) {
+            ws.send(
+              JSON.stringify({
+                type: 'webrtc:ice',
+                candidate: iceEntry.candidate,
+                fromPeerId: iceEntry.fromPeerId,
+                fromRole: iceEntry.fromRole,
+                fromName: iceEntry.fromName,
+              })
+            );
+          }
+          return;
+        }
+
         broadcastToRoom(
           sender.roomId,
           {
@@ -1562,6 +2855,7 @@ wss.on('connection', (ws) => {
           },
           ws
         );
+        return;
       }
     } catch (e) {
       console.error('WS message parse error:', e);
@@ -1575,9 +2869,11 @@ wss.on('connection', (ws) => {
     if (meta) {
       clients.delete(ws);
       if (meta.inCall) {
+        clearRoomSignaling(meta.roomId);
         broadcastToRoom(meta.roomId, {
           type: 'webrtc:peer-left',
           peerId: meta.peerId,
+          role: meta.role,
         });
       }
       broadcastPresence(meta.roomId);

@@ -10,6 +10,13 @@
     --font-mono-num: 'JetBrains Mono', monospace;
   }
 
+  html,
+  body,
+  #root {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
   body {
     font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;

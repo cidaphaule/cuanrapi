@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type Ref, type RefObject } from 'react';
+import { useState, type FormEvent, type Ref } from 'react';
 import {
   Ban,
   Columns2,
@@ -32,7 +32,6 @@ interface TwoWayCallRoomProps {
   partnerRoleLabel: string;
   localVideoRef: Ref<HTMLVideoElement>;
   remoteVideoRef: Ref<HTMLVideoElement>;
-  remoteAudioRef: RefObject<HTMLAudioElement | null>;
   inCall: boolean;
   canStartCall: boolean;
   camActive: boolean;
@@ -43,6 +42,8 @@ interface TwoWayCallRoomProps {
   remoteHasAudio: boolean;
   audioBlocked: boolean;
   connectionState: string;
+  connectionError?: string;
+  uiStatus?: 'idle' | 'connecting' | 'connected' | 'failed';
   remotePeer?: LiveRoomPeer;
   remotePeerInCall?: LiveRoomPeer;
   messages: ConsultMessage[];
@@ -70,7 +71,6 @@ export function TwoWayCallRoom({
   partnerRoleLabel,
   localVideoRef,
   remoteVideoRef,
-  remoteAudioRef,
   inCall,
   canStartCall,
   camActive,
@@ -81,6 +81,8 @@ export function TwoWayCallRoom({
   remoteHasAudio,
   audioBlocked,
   connectionState,
+  connectionError,
+  uiStatus,
   remotePeer,
   remotePeerInCall,
   messages,
@@ -106,17 +108,44 @@ export function TwoWayCallRoom({
   const [isPartnerBlocked, setIsPartnerBlocked] = useState(false);
   const [chatText, setChatText] = useState('');
 
-  const partnerName = remotePeer?.name || partnerFallbackName;
-  const effectivePartnerRole = remotePeer?.roleLabel || partnerRoleLabel;
-  const partnerMicOn = remotePeer ? remotePeer.micActive !== false : remoteHasAudio;
-  const partnerCamOn = remotePeer ? remotePeer.camActive !== false : remoteHasVideo;
+  const activeRemotePeer = remotePeerInCall || remotePeer;
+  const partnerName = activeRemotePeer?.name || partnerFallbackName;
+  const effectivePartnerRole = activeRemotePeer?.roleLabel || partnerRoleLabel;
+  const partnerMicOn = activeRemotePeer ? activeRemotePeer.micActive !== false : remoteHasAudio;
+  const partnerCamOn = activeRemotePeer ? activeRemotePeer.camActive !== false : remoteHasVideo;
+  const hasRemoteMedia = remoteConnected || remoteHasVideo || remoteHasAudio;
+
+  const resolvedUiStatus: 'idle' | 'connecting' | 'connected' | 'failed' =
+    uiStatus ??
+    (hasRemoteMedia || connectionState === 'connected' || connectionState === 'completed'
+      ? 'connected'
+      : connectionState === 'failed'
+      ? 'failed'
+      : inCall || connectionState === 'connecting' || connectionState === 'checking'
+      ? 'connecting'
+      : 'idle');
+
+  const statusBadgeLabel =
+    resolvedUiStatus === 'connected'
+      ? 'Terhubung'
+      : resolvedUiStatus === 'failed'
+      ? 'Gagal'
+      : 'Menghubungkan';
+
+  const statusBadgeClasses =
+    resolvedUiStatus === 'connected'
+      ? 'bg-[#5eaf73]/25 text-[#5eaf73] border-[#5eaf73]/50'
+      : resolvedUiStatus === 'failed'
+      ? 'bg-red-500/25 text-red-300 border-red-400/50'
+      : 'bg-amber-400/20 text-amber-200 border-amber-300/40';
+
   const statusHint =
-    connectionState === 'connected' || connectionState === 'completed'
+    resolvedUiStatus === 'connected'
       ? 'terhubung 2 arah'
-      : connectionState === 'connecting' || connectionState === 'checking'
+      : resolvedUiStatus === 'connecting'
       ? 'menyambungkan video & audio...'
-      : connectionState === 'failed' || connectionState === 'disconnected'
-      ? 'koneksi terputus — coba sambung ulang'
+      : resolvedUiStatus === 'failed'
+      ? 'koneksi gagal — coba sambung ulang'
       : remotePeerInCall
       ? 'menghubungkan ke ruang...'
       : 'menunggu masuk panggilan';
@@ -164,13 +193,18 @@ export function TwoWayCallRoom({
     }
   };
 
+  const triggerJoinWithAudioUnlock = () => {
+    onUnlockAudio();
+    onRequestMediaConsent();
+  };
+
   return (
-    <div className="rounded-2xl border border-[#0a2472]/20 dark:border-white/15 bg-[#00072d] text-white p-5 md:p-6 space-y-5">
+    <div className="rounded-2xl border border-[#0a2472]/20 dark:border-white/15 bg-[#00072d] text-white p-3.5 sm:p-5 md:p-6 space-y-4 sm:space-y-5">
       {/* Top Bar: Title + Layout Mode Switcher (2 Arah Setara 50:50 vs PiP) */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-4">
-        <div>
-          <h3 className="font-display text-lg md:text-xl font-bold">{title}</h3>
-          <p className="text-xs text-white/75 mt-0.5">{subtitle}</p>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 border-b border-white/10 pb-4">
+        <div className="min-w-0">
+          <h3 className="font-display text-base sm:text-lg md:text-xl font-bold break-words">{title}</h3>
+          <p className="text-xs text-white/75 mt-0.5 break-words">{subtitle}</p>
         </div>
 
         {/* Pengalih Mode Tampilan + Live Connection Badge */}
@@ -228,7 +262,7 @@ export function TwoWayCallRoom({
           </span>
           <button
             type="button"
-            onClick={onRequestMediaConsent}
+            onClick={triggerJoinWithAudioUnlock}
             className="rounded-lg bg-[#5eaf73] px-3.5 py-1.5 font-semibold text-[#00072d] cursor-pointer"
           >
             {acceptIncomingLabel}
@@ -241,7 +275,7 @@ export function TwoWayCallRoom({
           </span>
           <button
             type="button"
-            onClick={onRequestMediaConsent}
+            onClick={triggerJoinWithAudioUnlock}
             className="rounded-lg bg-[#5eaf73] px-3.5 py-1.5 font-semibold text-[#00072d] cursor-pointer"
           >
             Hubungkan Kamera &amp; Audio Sekarang
@@ -257,8 +291,23 @@ export function TwoWayCallRoom({
             onClick={onUnlockAudio}
             className="rounded-lg bg-amber-300 px-3 py-1.5 font-semibold text-[#00072d] cursor-pointer"
           >
-            Aktifkan Suara Sekarang
+            Aktifkan Suara
           </button>
+        </div>
+      )}
+
+      {connectionError && inCall && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-400/60 bg-red-500/20 px-4 py-2.5 text-xs text-red-100">
+          <span>{connectionError}</span>
+          {onReconnectCall && (
+            <button
+              type="button"
+              onClick={onReconnectCall}
+              className="rounded-lg bg-red-300 px-3 py-1.5 font-semibold text-[#00072d] cursor-pointer"
+            >
+              Sambung Ulang
+            </button>
+          )}
         </div>
       )}
 
@@ -269,30 +318,28 @@ export function TwoWayCallRoom({
         </div>
       )}
 
-      {/* Dedicated Remote Audio Output Element */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
-
       {/* Video Stage Area + Optional In-Call Chat */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        <div className={showInCallChat ? 'xl:col-span-8' : 'xl:col-span-12'}>
+        <div className={showInCallChat ? 'xl:col-span-8 min-w-0' : 'xl:col-span-12 min-w-0'}>
           {layoutMode === 'split' ? (
             /* MODE 2 ARAH SETARA 50/50 SIDE-BY-SIDE */
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Layar Lawan Bicara / Konsultan atau User (Kiri) */}
-              <div className="relative min-h-[280px] sm:min-h-[340px] aspect-video rounded-xl bg-[#051650] overflow-hidden border border-white/15 flex items-center justify-center">
+              <div className="relative h-[220px] sm:h-[290px] lg:h-auto lg:min-h-[320px] lg:aspect-video rounded-xl bg-[#051650] overflow-hidden border border-white/15 flex items-center justify-center">
                 <video
                   ref={remoteVideoRef}
                   autoPlay
-                  muted
                   playsInline
                   className="h-full w-full object-cover"
                 />
-                {!remoteConnected && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
+                {(!hasRemoteMedia || (remotePeerInCall && !partnerCamOn)) && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-[#051650]/75">
                     <span className="text-sm font-semibold text-white">{partnerName}</span>
                     <span className="mt-1 text-xs text-white/65">
                       {isPartnerBlocked
                         ? 'Partisipan diblokir oleh Anda.'
+                        : hasRemoteMedia && !partnerCamOn
+                        ? 'Kamera sedang dimatikan (audio aktif)'
                         : `Menunggu kamera ${partnerName} (${statusHint})`}
                     </span>
                   </div>
@@ -319,9 +366,18 @@ export function TwoWayCallRoom({
                   </span>
                 </div>
 
-                {/* Partner Name & Role Badge (Bottom Left) */}
-                <div className="absolute bottom-3 left-3 max-w-[85%] rounded-lg bg-black/75 px-3 py-1.5 backdrop-blur-xs">
-                  <p className="text-xs font-bold text-white truncate">{partnerName}</p>
+                {/* Partner Name, Status Badge & Role (Bottom Left) */}
+                <div className="absolute bottom-3 left-3 max-w-[88%] rounded-lg bg-black/75 px-3 py-1.5 backdrop-blur-xs">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-bold text-white truncate">{partnerName}</p>
+                    {(inCall || remotePeerInCall) && (
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold border ${statusBadgeClasses}`}
+                      >
+                        {statusBadgeLabel}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-[#5eaf73] font-medium truncate">
                     {effectivePartnerRole}
                   </p>
@@ -329,7 +385,7 @@ export function TwoWayCallRoom({
               </div>
 
               {/* Layar Diri Kita (Kanan) */}
-              <div className="relative min-h-[280px] sm:min-h-[340px] aspect-video rounded-xl bg-[#051650] overflow-hidden border border-white/15 flex items-center justify-center">
+              <div className="relative h-[220px] sm:h-[290px] lg:h-auto lg:min-h-[320px] lg:aspect-video rounded-xl bg-[#051650] overflow-hidden border border-white/15 flex items-center justify-center">
                 <video
                   ref={localVideoRef}
                   autoPlay
@@ -378,20 +434,21 @@ export function TwoWayCallRoom({
             </div>
           ) : (
             /* MODE PiP (PICTURE-IN-PICTURE) */
-            <div className="relative min-h-[340px] sm:min-h-[430px] aspect-video w-full rounded-xl bg-[#051650] overflow-hidden border border-white/15 flex items-center justify-center">
+            <div className="relative h-[260px] sm:h-[360px] lg:h-auto lg:min-h-[400px] lg:aspect-video w-full rounded-xl bg-[#051650] overflow-hidden border border-white/15 flex items-center justify-center">
               {/* Partner Full Frame */}
               <video
                 ref={remoteVideoRef}
                 autoPlay
-                muted
                 playsInline
                 className="h-full w-full object-cover"
               />
-              {!remoteConnected && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
+              {(!hasRemoteMedia || (remotePeerInCall && !partnerCamOn)) && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-[#051650]/75">
                   <span className="text-base font-semibold text-white">{partnerName}</span>
                   <span className="mt-1 text-xs text-white/65">
-                    Menunggu kamera {partnerName} ({statusHint})
+                    {hasRemoteMedia && !partnerCamOn
+                      ? 'Kamera sedang dimatikan (audio aktif)'
+                      : `Menunggu kamera ${partnerName} (${statusHint})`}
                   </span>
                 </div>
               )}
@@ -409,16 +466,25 @@ export function TwoWayCallRoom({
                 </span>
               </div>
 
-              {/* Partner Info */}
-              <div className="absolute bottom-3 left-3 rounded-lg bg-black/75 px-3 py-1.5 backdrop-blur-xs">
-                <p className="text-xs font-bold text-white">{partnerName}</p>
-                <p className="text-[11px] text-[#5eaf73] font-medium">
+              {/* Partner Info + Connection Badge */}
+              <div className="absolute bottom-3 left-3 max-w-[65%] rounded-lg bg-black/75 px-3 py-1.5 backdrop-blur-xs">
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-bold text-white truncate">{partnerName}</p>
+                  {(inCall || remotePeerInCall) && (
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold border ${statusBadgeClasses}`}
+                    >
+                      {statusBadgeLabel}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#5eaf73] font-medium truncate">
                   {effectivePartnerRole}
                 </p>
               </div>
 
               {/* Self Camera PiP Corner */}
-              <div className="absolute bottom-3 right-3 w-36 sm:w-52 aspect-video rounded-xl bg-[#00072d] overflow-hidden border-2 border-white/35 shadow-2xl z-10 flex items-center justify-center">
+              <div className="absolute bottom-3 right-3 w-28 sm:w-44 md:w-52 aspect-video rounded-xl bg-[#00072d] overflow-hidden border-2 border-white/35 shadow-2xl z-10 flex items-center justify-center">
                 <video
                   ref={localVideoRef}
                   autoPlay
@@ -513,7 +579,7 @@ export function TwoWayCallRoom({
             <button
               type="button"
               disabled={!canStartCall || isPartnerBlocked}
-              onClick={onRequestMediaConsent}
+              onClick={triggerJoinWithAudioUnlock}
               className="inline-flex items-center gap-2 rounded-xl bg-[#5eaf73] hover:bg-[#4e9961] px-5 py-2.5 text-xs font-semibold text-[#00072d] cursor-pointer disabled:opacity-45"
             >
               <PhoneCall className="h-4 w-4" />

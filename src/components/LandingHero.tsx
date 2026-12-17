@@ -99,7 +99,7 @@ export function LandingHero({
         {/* Two-Column Asymmetric Split */}
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 items-stretch">
           {/* Left Editorial Column */}
-          <div className="lg:col-span-7 flex flex-col justify-between p-8 md:p-12 lg:p-14 border-b lg:border-b-0 lg:border-r border-white/15">
+          <div className="lg:col-span-7 min-w-0 flex flex-col justify-between p-5 sm:p-8 md:p-12 lg:p-14 border-b lg:border-b-0 lg:border-r border-white/15">
             <div className="space-y-6">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-[#FFC700] backdrop-blur-xs">
@@ -160,28 +160,28 @@ export function LandingHero({
             </div>
 
             {/* Institutional Ledger Trust Strip */}
-            <div className="mt-10 grid grid-cols-3 gap-4 border-t border-white/15 pt-6">
-              <div>
-                <p className="font-mono-num text-lg md:text-xl font-bold text-white">
+            <div className="mt-8 sm:mt-10 grid grid-cols-3 gap-2 sm:gap-4 border-t border-white/15 pt-5 sm:pt-6">
+              <div className="min-w-0">
+                <p className="font-mono-num text-sm sm:text-lg md:text-xl font-bold text-white break-words">
                   {t.hero.pillar01Num}
                 </p>
-                <p className="mt-1 text-xs text-white/75 leading-snug">
+                <p className="mt-1 text-[11px] sm:text-xs text-white/75 leading-snug">
                   {t.hero.pillar01Label}
                 </p>
               </div>
-              <div className="border-l border-white/15 pl-4">
-                <p className="font-mono-num text-lg md:text-xl font-bold text-[#FFC700]">
+              <div className="min-w-0 border-l border-white/15 pl-2 sm:pl-4">
+                <p className="font-mono-num text-sm sm:text-lg md:text-xl font-bold text-[#FFC700] break-words">
                   {t.hero.pillar02Num}
                 </p>
-                <p className="mt-1 text-xs text-white/75 leading-snug">
+                <p className="mt-1 text-[11px] sm:text-xs text-white/75 leading-snug">
                   {t.hero.pillar02Label}
                 </p>
               </div>
-              <div className="border-l border-white/15 pl-4">
-                <p className="font-mono-num text-lg md:text-xl font-bold text-[#5eaf73]">
+              <div className="min-w-0 border-l border-white/15 pl-2 sm:pl-4">
+                <p className="font-mono-num text-sm sm:text-lg md:text-xl font-bold text-[#5eaf73] break-words">
                   {t.hero.pillar03Num}
                 </p>
-                <p className="mt-1 text-xs text-white/75 leading-snug">
+                <p className="mt-1 text-[11px] sm:text-xs text-white/75 leading-snug">
                   {t.hero.pillar03Label}
                 </p>
               </div>
@@ -189,7 +189,7 @@ export function LandingHero({
           </div>
 
           {/* Right Animated UMKM Video Slider + Lanyard Visual Band */}
-          <div className="lg:col-span-5 relative flex flex-col justify-between bg-[#120D54]/60 p-6 md:p-8 gap-5">
+          <div className="lg:col-span-5 min-w-0 relative flex flex-col justify-between bg-[#120D54]/60 p-4 sm:p-6 md:p-8 gap-5">
             <UmkmAnimatedVideoSlider t={t} />
 
             {/* Official Lanyard Identity Strip */}
@@ -335,7 +335,7 @@ export function LandingHero({
           </article>
 
           {/* Card 04: Royal Navy Institutional Advisory & Curated Practice Hub */}
-          <article className="md:col-span-7 rounded-2xl border border-[#120D54] dark:border-white/15 bg-gradient-to-br from-[#120D54] via-[#0a2472] to-[#051650] text-white p-8 md:p-10 flex flex-col justify-between gap-8">
+          <article className="md:col-span-7 rounded-2xl border border-[#120D54] dark:border-white/15 bg-gradient-to-br from-[#120D54] via-[#0a2472] to-[#051650] text-white p-5 sm:p-8 md:p-10 flex flex-col justify-between gap-8">
             <div className="space-y-4">
               <p className="text-xs font-semibold tracking-wider text-[#FFC700]">
                 <CuanRapiWordmark /> · {t.hero.advisoryTag}
@@ -367,19 +367,19 @@ export function LandingHero({
               <button
                 type="button"
                 onClick={onOpenAiStudio}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#FFC700] hover:bg-[#eab308] px-5 py-3 text-xs md:text-sm font-bold text-[#120D54] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#FFC700] hover:bg-[#eab308] px-4 sm:px-5 py-3 text-xs md:text-sm font-bold text-[#120D54] transition-colors max-w-full whitespace-normal sm:whitespace-nowrap text-center cursor-pointer"
               >
-                <Sparkles className="h-4 w-4" />
+                <Sparkles className="h-4 w-4 shrink-0" />
                 <span>{t.hero.ctaAiStudio}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onStartBookkeeping}
-                className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 hover:bg-white/20 px-5 py-3 text-xs md:text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 hover:bg-white/20 px-4 sm:px-5 py-3 text-xs md:text-sm font-semibold text-white transition-colors max-w-full whitespace-normal sm:whitespace-nowrap text-center cursor-pointer"
               >
                 <span>{isLoggedIn ? t.nav.bookkeeping : t.hero.ctaPrimary}</span>
-                <ArrowRight className="h-4 w-4" />
+                <ArrowRight className="h-4 w-4 shrink-0" />
               </button>
             </div>
           </article>

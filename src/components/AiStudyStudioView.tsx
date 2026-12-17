@@ -392,9 +392,9 @@ export function AiStudyStudioView({ language, t }: AiStudyStudioViewProps) {
   return (
     <div className="space-y-6 pb-16">
       {/* Page Header + Tab Navigation */}
-      <section className="rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-6 md:p-8">
+      <section className="rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-4 sm:p-6 md:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="max-w-2xl">
+          <div className="max-w-2xl min-w-0">
             <p className="text-xs font-semibold text-[#123499] dark:text-[#5eaf73]">
               {t.aiStudio.badge}
             </p>
@@ -407,21 +407,21 @@ export function AiStudyStudioView({ language, t }: AiStudyStudioViewProps) {
           </div>
 
           {/* Clean Navigation Tabs + Desktop Split Toggle */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1 rounded-xl border border-[#123499]/25 dark:border-white/15 bg-[#dbe7ff] dark:bg-[#00072d]/70 p-1">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#123499]/25 dark:border-white/15 bg-[#dbe7ff] dark:bg-[#00072d]/70 p-1 max-w-full">
               <button
                 type="button"
                 onClick={() => {
                   setSplitView(false);
                   setActiveTab('generator');
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs md:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg px-3 sm:px-4 py-2 text-xs md:text-sm font-semibold transition-colors cursor-pointer ${
                   !splitView && activeTab === 'generator'
                     ? 'bg-[#0a2472] text-white dark:bg-[#1f47b2]'
                     : 'text-[#051650] dark:text-[#eef3ff]/80 hover:text-[#00072d] dark:hover:text-white'
                 }`}
               >
-                <Sparkles className="h-4 w-4" />
+                <Sparkles className="h-4 w-4 shrink-0" />
                 <span>{t.aiStudio.tabGenerator}</span>
               </button>
 
@@ -431,13 +431,13 @@ export function AiStudyStudioView({ language, t }: AiStudyStudioViewProps) {
                   setSplitView(false);
                   setActiveTab('chatbot');
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs md:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg px-3 sm:px-4 py-2 text-xs md:text-sm font-semibold transition-colors cursor-pointer ${
                   !splitView && activeTab === 'chatbot'
                     ? 'bg-[#0a2472] text-white dark:bg-[#1f47b2]'
                     : 'text-[#051650] dark:text-[#eef3ff]/80 hover:text-[#00072d] dark:hover:text-white'
                 }`}
               >
-                <Bot className="h-4 w-4" />
+                <Bot className="h-4 w-4 shrink-0" />
                 <span>{t.aiStudio.tabChatbot}</span>
               </button>
             </div>
@@ -470,8 +470,8 @@ export function AiStudyStudioView({ language, t }: AiStudyStudioViewProps) {
         {showGenerator && (
           <section
             className={`${
-              splitView ? 'xl:col-span-7' : ''
-            } space-y-6 rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/75 p-6 md:p-8`}
+              splitView ? 'xl:col-span-7 min-w-0' : ''
+            } space-y-6 rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/75 p-4 sm:p-6 md:p-8`}
           >
             <div className="border-b border-[#123499]/15 dark:border-white/10 pb-4">
               <h2 className="font-display text-xl font-bold text-[#00072d] dark:text-white flex items-center gap-2">
@@ -956,8 +956,8 @@ export function AiStudyStudioView({ language, t }: AiStudyStudioViewProps) {
         {showChatbot && (
           <section
             className={`${
-              splitView ? 'xl:col-span-5 xl:sticky xl:top-24' : ''
-            } rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/85 flex flex-col h-[700px]`}
+              splitView ? 'xl:col-span-5 xl:sticky xl:top-24 min-w-0' : ''
+            } rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/85 flex flex-col h-[580px] sm:h-[680px]`}
           >
             {/* Header Chatbot */}
             <div className="border-b border-[#123499]/15 dark:border-white/10 p-5 flex items-start justify-between gap-3">

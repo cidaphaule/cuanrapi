@@ -178,7 +178,7 @@ export function UmkmAnimatedVideoSlider({ t }: UmkmAnimatedVideoSliderProps) {
                         transition={{ duration: 1.8, repeat: Infinity }}
                         className="rounded border border-[#FFC700]/60 bg-[#123499] px-2.5 py-1 font-mono-num text-xs font-extrabold tracking-widest text-[#FFC700]"
                       >
-                        CR7X9K
+                        482915
                       </motion.div>
                       <span className="text-[10px] text-[#5eaf73] font-semibold">CAPTCHA OK</span>
                     </div>

@@ -5,6 +5,8 @@ import {
   CalendarCheck,
   CheckCircle2,
   Clock,
+  Download,
+  FileSpreadsheet,
   LogOut,
   MessageSquare,
   PhoneCall,
@@ -12,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Users,
   Video,
   XCircle,
@@ -23,6 +26,7 @@ import { TwoWayCallRoom } from './TwoWayCallRoom';
 import type { TranslationDict } from '../i18n/translations';
 import type {
   Appointment,
+  AuthActivityType,
   FounderOverviewResponse,
   FounderSession,
   SubscriptionPlanId,
@@ -58,6 +62,9 @@ export function FounderConsoleView({
   const [appointmentFilter, setAppointmentFilter] = useState<
     'all' | 'requested' | 'confirmed' | 'completed' | 'rejected'
   >('all');
+  const [activityFilter, setActivityFilter] = useState<'all' | AuthActivityType>('all');
+  const [excelDownloading, setExcelDownloading] = useState(false);
+  const [excelFeedback, setExcelFeedback] = useState<string>('');
 
   // Selected consultation room for monitoring, chat & 2-way WebRTC call
   const [selectedRoomId, setSelectedRoomId] = useState<string>('');
@@ -65,6 +72,7 @@ export function FounderConsoleView({
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const accSectionRef = useRef<HTMLDivElement | null>(null);
   const roomPanelRef = useRef<HTMLDivElement | null>(null);
+  const authActivitySectionRef = useRef<HTMLElement | null>(null);
 
   // Media consent & WebRTC call state
   const [showMediaModal, setShowMediaModal] = useState(false);
@@ -76,7 +84,6 @@ export function FounderConsoleView({
   const {
     localVideoRef,
     remoteVideoRef,
-    remoteAudioRef,
     onlinePeers: roomPeers,
     messages: roomMessages,
     setMessages: setRoomMessages,
@@ -89,6 +96,8 @@ export function FounderConsoleView({
     remoteHasAudio,
     audioBlocked,
     connectionState,
+    connectionError,
+    uiStatus,
     remotePeer,
     remotePeerInCall,
     startCallWithStream,
@@ -397,12 +406,50 @@ export function FounderConsoleView({
     return overview.appointments.filter((a) => a.status === appointmentFilter);
   }, [overview, appointmentFilter]);
 
+  const filteredActivities = useMemo(() => {
+    const list = overview?.authActivities ?? [];
+    if (activityFilter === 'all') return list;
+    return list.filter((act) => act.activityType === activityFilter);
+  }, [overview, activityFilter]);
+
+  const handleDownloadAccountsExcel = async () => {
+    setExcelDownloading(true);
+    setExcelFeedback('');
+    try {
+      const res = await fetch('/api/founder/export-accounts-excel', {
+        headers: { Authorization: `Bearer ${founderSession.token}` },
+      });
+      if (res.status === 401) {
+        onFounderLogout();
+        return;
+      }
+      if (!res.ok) {
+        setExcelFeedback('Gagal mengunduh file Excel biodata akun.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `CuanRapi-Biodata-Akun-Aktivitas-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setExcelFeedback('Spreadsheet Excel (.xlsx) biodata akun & aktivitas berhasil diunduh.');
+    } catch {
+      setExcelFeedback('Koneksi terganggu saat mengunduh Excel.');
+    } finally {
+      setExcelDownloading(false);
+    }
+  };
+
   const stats = overview?.stats;
 
   return (
     <div className="space-y-8">
       {/* Control Header */}
-      <div className="rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <div className="rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div>
           <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-[#123499] dark:text-[#5eaf73]">
             <span className="inline-flex items-center gap-1.5">
@@ -434,6 +481,17 @@ export function FounderConsoleView({
               </span>
             </p>
           </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              authActivitySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#5eaf73] hover:bg-[#4e9961] px-3.5 py-2.5 text-xs font-bold text-[#00072d] cursor-pointer"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Aktivitas Login &amp; Excel</span>
+          </button>
 
           <button
             type="button"
@@ -568,7 +626,7 @@ export function FounderConsoleView({
         className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
       >
         {/* Left: Tools ACC Janji Temu Konsultasi */}
-        <div className="lg:col-span-5 rounded-2xl border-2 border-[#0a2472]/25 dark:border-[#5eaf73]/40 bg-[#eaf1ff] dark:bg-[#051650]/85 p-5 space-y-4">
+        <div className="lg:col-span-5 min-w-0 rounded-2xl border-2 border-[#0a2472]/25 dark:border-[#5eaf73]/40 bg-[#eaf1ff] dark:bg-[#051650]/85 p-4 sm:p-5 space-y-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#123499] dark:text-[#5eaf73]">
@@ -757,10 +815,10 @@ export function FounderConsoleView({
         {/* Right: Live Room Monitoring, Chat & 2-Way Call */}
         <div
           ref={roomPanelRef}
-          className="lg:col-span-7 rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#00072d] text-white p-5 space-y-5"
+          className="lg:col-span-7 min-w-0 rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#00072d] text-white p-4 sm:p-5 space-y-5"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
-            <div>
+            <div className="min-w-0">
               <h3 className="font-display text-lg font-bold">{t.founderPortal.monitorTitle}</h3>
               <p className="text-xs text-white/75 mt-0.5">{t.founderPortal.monitorSubtitle}</p>
             </div>
@@ -769,20 +827,42 @@ export function FounderConsoleView({
               <select
                 value={selectedRoomId}
                 onChange={(e) => setSelectedRoomId(e.target.value)}
-                className="rounded-xl border border-white/20 bg-[#051650] px-3 py-2 text-xs font-semibold text-white max-w-xs"
+                className="w-full sm:w-auto sm:max-w-xs rounded-xl border border-white/20 bg-[#051650] px-3 py-2 text-xs font-semibold text-white"
               >
                 {overview.liveRooms.map((r) => (
                   <option key={r.roomId} value={r.roomId}>
-                    {r.companyName} · {r.plan === 'lengkap' ? 'Paket Lengkap' : PLAN_LABELS[r.plan || 'trial']} ({r.peers.length} online)
+                    {r.companyName} ·{' '}
+                    {r.plan === 'lengkap'
+                      ? 'Paket Lengkap (Unlimited)'
+                      : r.plan === 'sedang'
+                      ? `Paket Sedang (${r.consultCallsUsed ?? 0}/5x)`
+                      : PLAN_LABELS[r.plan || 'trial']}{' '}
+                    ({r.peers.length} online)
                   </option>
                 ))}
               </select>
             )}
           </div>
 
-          {activeRoomMeta?.plan && activeRoomMeta.plan !== 'lengkap' && (
+          {activeRoomMeta?.plan && activeRoomMeta.plan !== 'lengkap' && activeRoomMeta.plan !== 'sedang' && (
             <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-200">
-              Usaha ini berstatus <strong>{PLAN_LABELS[activeRoomMeta.plan]}</strong>. Jaringan panggilan &amp; pengajuan ke Founder hanya aktif bagi pengguna <strong>Paket Lengkap</strong>.
+              Usaha ini berstatus <strong>{PLAN_LABELS[activeRoomMeta.plan]}</strong>. Jaringan panggilan &amp; pengajuan ke Founder hanya aktif bagi pengguna <strong>Paket Sedang (maks 5x)</strong> atau <strong>Paket Lengkap (Unlimited)</strong>.
+            </div>
+          )}
+
+          {activeRoomMeta?.plan === 'sedang' && (
+            <div
+              className={`rounded-xl border px-4 py-2.5 text-xs ${
+                (activeRoomMeta.consultCallsUsed ?? 0) >= 5
+                  ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                  : 'border-[#5eaf73]/50 bg-[#5eaf73]/15 text-[#bbf7d0]'
+              }`}
+            >
+              Status <strong>Paket Sedang</strong> · Kuota panggilan terpakai:{' '}
+              <strong className="font-mono-num">{activeRoomMeta.consultCallsUsed ?? 0}/5x</strong>
+              {(activeRoomMeta.consultCallsUsed ?? 0) >= 5
+                ? ' (Kuota habis — perlu upgrade ke Paket Lengkap untuk lanjut)'
+                : ` (Sisa ${Math.max(0, 5 - (activeRoomMeta.consultCallsUsed ?? 0))}x panggilan)`}
             </div>
           )}
 
@@ -798,7 +878,7 @@ export function FounderConsoleView({
               <TwoWayCallRoom
                 roomId={selectedRoomId}
                 title={`${t.founderPortal.activeRoomLabel}: ${activeRoomMeta?.companyName || selectedRoomId}`}
-                subtitle={`${roomPeers.length} partisipan online · ${
+                subtitle={`Konsultan aktif: ${activeFounder} · ${roomPeers.length} partisipan online · ${
                   roomPeers.map((p) => `${p.name}${p.inCall ? ' (in call)' : ''}`).join(', ') ||
                   t.founderPortal.offlineTag
                 }`}
@@ -812,7 +892,6 @@ export function FounderConsoleView({
                 }
                 localVideoRef={localVideoRef}
                 remoteVideoRef={remoteVideoRef}
-                remoteAudioRef={remoteAudioRef}
                 inCall={inCall}
                 canStartCall={Boolean(selectedRoomId)}
                 camActive={camActive}
@@ -823,6 +902,8 @@ export function FounderConsoleView({
                 remoteHasAudio={remoteHasAudio}
                 audioBlocked={audioBlocked}
                 connectionState={connectionState}
+                connectionError={connectionError}
+                uiStatus={uiStatus}
                 remotePeer={remotePeer}
                 remotePeerInCall={remotePeerInCall}
                 messages={roomMessages}
@@ -969,22 +1050,22 @@ export function FounderConsoleView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
+          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+            <div className="relative flex-1 sm:flex-initial">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#051650]/50 dark:text-white/50" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.founderPortal.searchBusinessPlaceholder}
-                className="rounded-xl border border-[#0a2472]/20 dark:border-white/20 bg-[#f6f8ff] dark:bg-[#00072d] pl-8 pr-3 py-2 text-xs text-[#00072d] dark:text-white w-60"
+                className="rounded-xl border border-[#0a2472]/20 dark:border-white/20 bg-[#f6f8ff] dark:bg-[#00072d] pl-8 pr-3 py-2 text-xs text-[#00072d] dark:text-white w-full sm:w-60"
               />
             </div>
 
             <select
               value={planFilter}
               onChange={(e) => setPlanFilter(e.target.value as 'all' | SubscriptionPlanId)}
-              className="rounded-xl border border-[#0a2472]/20 dark:border-white/20 bg-[#f6f8ff] dark:bg-[#00072d] px-3 py-2 text-xs font-medium text-[#00072d] dark:text-white"
+              className="w-full sm:w-auto rounded-xl border border-[#0a2472]/20 dark:border-white/20 bg-[#f6f8ff] dark:bg-[#00072d] px-3 py-2 text-xs font-medium text-[#00072d] dark:text-white"
             >
               <option value="all">{t.founderPortal.filterAllPlans}</option>
               <option value="trial">{PLAN_LABELS.trial}</option>
@@ -1033,7 +1114,7 @@ export function FounderConsoleView({
                     <td className="px-4 py-3 font-medium">
                       <span
                         className={
-                          biz.plan === 'lengkap'
+                          biz.plan === 'lengkap' || biz.plan === 'sedang'
                             ? 'text-[#2d7a47] dark:text-[#5eaf73] font-semibold'
                             : 'text-[#051650]/75 dark:text-[#eef3ff]/75'
                         }
@@ -1041,7 +1122,11 @@ export function FounderConsoleView({
                         {PLAN_LABELS[biz.plan]}
                       </span>
                       <span className="block text-[10px] text-[#051650]/60 dark:text-[#eef3ff]/55">
-                        {biz.plan === 'lengkap' ? 'Konsultasi Terhubung' : 'Jaringan Founder Terkunci'}
+                        {biz.plan === 'lengkap'
+                          ? 'Unlimited Konsultasi'
+                          : biz.plan === 'sedang'
+                          ? `Kuota ${biz.consultCallsUsed ?? 0}/5x Call`
+                          : 'Jaringan Founder Terkunci'}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono-num">
@@ -1063,11 +1148,20 @@ export function FounderConsoleView({
                           {t.founderPortal.offlineTag}
                         </span>
                       )}
+                      <span className="block font-mono-num text-[10px] text-[#051650]/60 dark:text-[#eef3ff]/55 mt-0.5">
+                        Login: {biz.loginCount ?? 0}x
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <button
                         type="button"
-                        onClick={() => handleEnterRoom(biz.roomId, biz.plan === 'lengkap')}
+                        onClick={() =>
+                          handleEnterRoom(
+                            biz.roomId,
+                            biz.plan === 'lengkap' ||
+                              (biz.plan === 'sedang' && (biz.consultCallsUsed ?? 0) < 5)
+                          )
+                        }
                         className="rounded-lg bg-[#0a2472] hover:bg-[#123499] dark:bg-[#1f47b2] px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
                       >
                         {t.founderPortal.openRoomBtn}
@@ -1075,6 +1169,179 @@ export function FounderConsoleView({
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
+      {/* Saved Registration & Login Activity Log + Excel (.xlsx) Export */}
+      <section
+        id="founder-auth-activities"
+        ref={authActivitySectionRef}
+        className="scroll-mt-24 rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-white dark:bg-[#051650]/75 overflow-hidden"
+      >
+        <div className="border-b border-[#0a2472]/10 dark:border-white/10 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#123499] dark:text-[#5eaf73]">
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Profil Founder · Portal Founder · Aktivitas Login</span>
+            </div>
+            <h3 className="font-display text-lg font-bold text-[#00072d] dark:text-white">
+              Aktivitas Daftar &amp; Login User + Export Excel (.xlsx)
+            </h3>
+            <p className="text-xs text-[#051650]/70 dark:text-[#eef3ff]/70 max-w-2xl">
+              Seluruh riwayat pendaftaran akun dan login berulang tersimpan otomatis. File Excel berisi 2 sheet:
+              <strong> Biodata &amp; Akun</strong> (termasuk status enkripsi password scrypt) dan{' '}
+              <strong>Aktivitas Daftar &amp; Login</strong>.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={excelDownloading}
+              onClick={handleDownloadAccountsExcel}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#5eaf73] hover:bg-[#4e9961] px-4 py-2.5 text-xs font-bold text-[#00072d] transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              <span>
+                {excelDownloading
+                  ? 'Menyiapkan Excel...'
+                  : 'Download Excel (.xlsx) Biodata & Aktivitas'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="px-5 py-3 bg-[#eaf1ff]/70 dark:bg-[#00072d]/45 border-b border-[#0a2472]/10 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['all', `Semua (${overview?.authActivities?.length ?? 0})`],
+                ['register', 'Daftar Akun'],
+                ['login', 'Login Berhasil'],
+                ['login_failed', 'Login Gagal'],
+                ['password_reset', 'Reset Password'],
+                ['logout', 'Logout'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActivityFilter(key)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  activityFilter === key
+                    ? 'bg-[#0a2472] text-white dark:bg-[#5eaf73] dark:text-[#00072d]'
+                    : 'bg-white dark:bg-[#051650] text-[#051650] dark:text-white/80 hover:bg-[#dbe7ff]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#051650]/75 dark:text-[#eef3ff]/75">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#2d7a47] dark:text-[#5eaf73] shrink-0" />
+            <span>Password disimpan terenkripsi (scrypt + salt)</span>
+          </span>
+        </div>
+
+        {excelFeedback && (
+          <div className="mx-5 mt-4 rounded-xl border border-[#5eaf73]/50 bg-[#5eaf73]/15 px-3.5 py-2.5 text-xs font-semibold text-[#14532d] dark:text-[#bbf7d0]">
+            {excelFeedback}
+          </div>
+        )}
+
+        <div className="overflow-x-auto max-h-96 overflow-y-auto">
+          {filteredActivities.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[#051650]/70 dark:text-[#eef3ff]/70">
+              Belum ada catatan aktivitas daftar atau login pada filter ini.
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-[#eaf1ff] dark:bg-[#00072d] text-[#051650]/80 dark:text-[#eef3ff]/80 uppercase text-[11px]">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Waktu</th>
+                  <th className="px-4 py-3 font-semibold">Aktivitas</th>
+                  <th className="px-4 py-3 font-semibold">Perusahaan &amp; Pemilik</th>
+                  <th className="px-4 py-3 font-semibold">Email / Identifier</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Keterangan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#0a2472]/10 dark:divide-white/10">
+                {filteredActivities.map((act) => {
+                  const typeLabel =
+                    act.activityType === 'register'
+                      ? 'Daftar Akun'
+                      : act.activityType === 'login'
+                      ? 'Login'
+                      : act.activityType === 'login_failed'
+                      ? 'Login Gagal'
+                      : act.activityType === 'password_reset'
+                      ? 'Reset Password'
+                      : 'Logout';
+                  return (
+                    <tr key={act.id} className="hover:bg-[#f4f7ff] dark:hover:bg-[#00072d]/40">
+                      <td className="px-4 py-2.5 font-mono-num whitespace-nowrap text-[#051650]/80 dark:text-[#eef3ff]/80">
+                        {new Date(act.timestamp).toLocaleString('id-ID', {
+                          timeZone: 'Asia/Jakarta',
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <span
+                          className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            act.activityType === 'register'
+                              ? 'bg-[#123499]/15 text-[#123499] dark:bg-[#1f47b2]/40 dark:text-[#93c5fd]'
+                              : act.activityType === 'login'
+                              ? 'bg-[#5eaf73]/20 text-[#2d7a47] dark:text-[#5eaf73]'
+                              : act.activityType === 'login_failed'
+                              ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                              : 'bg-slate-200 text-slate-700 dark:bg-white/10 dark:text-white/80'
+                          }`}
+                        >
+                          {typeLabel}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <p className="font-semibold text-[#00072d] dark:text-white">
+                          {act.companyName || '-'}
+                        </p>
+                        <p className="text-[11px] text-[#051650]/70 dark:text-[#eef3ff]/70">
+                          {act.ownerName || '-'}
+                        </p>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <p className="text-[#00072d] dark:text-white">{act.email || '-'}</p>
+                        {act.identifierUsed && (
+                          <p className="text-[10px] text-[#051650]/65 dark:text-[#eef3ff]/65">
+                            Input: {act.identifierUsed}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <span
+                          className={`font-semibold ${
+                            act.status === 'success'
+                              ? 'text-[#2d7a47] dark:text-[#5eaf73]'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {act.status === 'success' ? 'Berhasil' : 'Gagal'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-[11px] text-[#051650]/75 dark:text-[#eef3ff]/75">
+                        {act.notes || '-'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

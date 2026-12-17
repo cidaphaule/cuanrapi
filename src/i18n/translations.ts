@@ -236,6 +236,28 @@ export interface TranslationDict {
     otherOption: string;
     registerBtn: string;
     registerSuccessCode: string;
+    showPasswordLabel: string;
+    hidePasswordLabel: string;
+    forgotPasswordLink: string;
+    forgotTitle: string;
+    forgotSubtitle: string;
+    forgotEmailLabel: string;
+    forgotEmailPlaceholder: string;
+    forgotSendCodeBtn: string;
+    forgotSendingBtn: string;
+    forgotCodeLabel: string;
+    forgotCodePlaceholder: string;
+    forgotVerifyBtn: string;
+    forgotVerifyingBtn: string;
+    forgotResendBtn: string;
+    forgotNewPasswordLabel: string;
+    forgotConfirmPasswordLabel: string;
+    forgotPasswordMismatch: string;
+    forgotSaveBtn: string;
+    forgotSavingBtn: string;
+    forgotBackToLogin: string;
+    forgotPreviewHint: string;
+    forgotSuccessReset: string;
   };
   tour: {
     title: string;
@@ -722,16 +744,16 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       registerTab: 'Daftar UMKM',
       founderTab: 'Masuk Founder',
       loginTitle: 'Masuk ke Akun Usaha Anda',
-      loginSubtitle: 'Masukkan Nama Perusahaan / Akun, Password, dan kode CAPTCHA untuk melanjutkan.',
+      loginSubtitle: 'Masukkan Nama Perusahaan / Akun, Password, dan 6 angka CAPTCHA untuk melanjutkan.',
       loginIdentifierLabel: 'Nama Perusahaan / Akun',
       accountPlaceholder: 'Contoh: Kopi Nusantara Jaya atau email@usaha.id',
       companyName: 'Nama Perusahaan / Usaha',
       password: 'Kata Sandi',
-      captchaLabel: 'Verifikasi CAPTCHA',
-      captchaPlaceholder: 'Ketik karakter CAPTCHA di atas...',
-      captchaRefresh: 'Muat Ulang CAPTCHA',
-      captchaMismatch: 'Kode CAPTCHA tidak sesuai. Silakan periksa kembali atau muat ulang.',
-      captchaLoading: 'Memuat CAPTCHA...',
+      captchaLabel: 'Verifikasi CAPTCHA (Angka)',
+      captchaPlaceholder: 'Ketik 6 angka CAPTCHA di samping...',
+      captchaRefresh: 'Muat Ulang Angka',
+      captchaMismatch: 'Angka CAPTCHA tidak sesuai. Silakan periksa kembali atau muat ulang.',
+      captchaLoading: 'Memuat angka CAPTCHA...',
       securityCode: 'Kode Verifikasi',
       requestCodeBtn: 'Muat Ulang',
       codeSentNotice: 'Kode:',
@@ -750,6 +772,28 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       otherOption: 'Lain-lain',
       registerBtn: 'Daftar & Mulai Trial 3 Bulan',
       registerSuccessCode: 'Akun berhasil dibuat! Masa uji coba gratis 3 bulan Anda sudah aktif.',
+      showPasswordLabel: 'Tampilkan kata sandi',
+      hidePasswordLabel: 'Sembunyikan kata sandi',
+      forgotPasswordLink: 'Lupa Password?',
+      forgotTitle: 'Reset Kata Sandi via Email',
+      forgotSubtitle: 'Masukkan email usaha terdaftar untuk menerima kode verifikasi 6 digit.',
+      forgotEmailLabel: 'Email Terdaftar',
+      forgotEmailPlaceholder: 'Contoh: owner@usaha.id',
+      forgotSendCodeBtn: 'Kirim Kode Verifikasi',
+      forgotSendingBtn: 'Mengirim Kode...',
+      forgotCodeLabel: 'Kode Verifikasi Email (6 Digit)',
+      forgotCodePlaceholder: 'Masukkan 6 angka dari email...',
+      forgotVerifyBtn: 'Verifikasi Kode',
+      forgotVerifyingBtn: 'Memverifikasi...',
+      forgotResendBtn: 'Kirim Ulang Kode',
+      forgotNewPasswordLabel: 'Kata Sandi Baru (min. 6 karakter)',
+      forgotConfirmPasswordLabel: 'Ulangi Kata Sandi Baru',
+      forgotPasswordMismatch: 'Konfirmasi kata sandi baru belum sama.',
+      forgotSaveBtn: 'Simpan Kata Sandi Baru',
+      forgotSavingBtn: 'Menyimpan...',
+      forgotBackToLogin: 'Kembali ke Halaman Masuk',
+      forgotPreviewHint: 'Mode Preview (SMTP server belum diatur) — Kode verifikasi Anda:',
+      forgotSuccessReset: 'Kata sandi berhasil diperbarui! Silakan masuk menggunakan kata sandi baru Anda.',
     },
     tour: {
       title: 'Tur Pengenalan Fitur Cuanrapi',
@@ -895,8 +939,8 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           audience: 'UMKM Berkembang',
           features: [
             'Semua fitur Paket Murah',
-            'Siklus Akuntansi 6 Langkah Lengkap (Jurnal s.d. Neraca)',
-            'Cetak laporan fisik, export PDF & printer Bluetooth',
+            'Siklus Akuntansi 6 Langkah + Export PDF & Printer Bluetooth',
+            'Konsultasi & Video Call 2 Arah dengan Founder (Limit 5x Panggilan)',
           ],
         },
         lengkap: {
@@ -905,7 +949,7 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           features: [
             'Semua fitur Paket Sedang + pencatatan penyesuaian lengkap',
             'Rekomendasi pengelolaan keuangan langsung dari Founder',
-            'Konsultasi Chat, Kalender Janji Temu & Video Call 2 Arah',
+            'Konsultasi Chat, Kalender & Video Call 2 Arah Founder Tanpa Batas (Unlimited)',
           ],
         },
       },
@@ -913,10 +957,10 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     consultation: {
       title: 'Rekomendasi Founder & Konsultasi Virtual 2 Arah',
       subtitle: 'Diskusikan strategi keuangan usaha Anda langsung bersama tim founder CuanRapi.',
-      lockedTitle: 'Tersedia Eksklusif di Paket Lengkap (Rp 500.000)',
+      lockedTitle: 'Tersedia di Paket Sedang (Limit 5x) & Paket Lengkap (Unlimited)',
       lockedDesc:
-        'Jaringan konsultasi langsung dengan Founder hanya tersedia bagi pengguna Paket Lengkap. Pengguna Trial, Paket Murah, dan Paket Sedang tidak dapat terhubung dengan Founder — silakan upgrade ke Paket Lengkap untuk membuka chat, kalender janji temu real-time, dan video call 2 arah.',
-      upgradeBtn: 'Upgrade ke Paket Lengkap',
+        'Jaringan konsultasi langsung dengan Founder terbuka bagi Paket Sedang (maksimal 5x panggilan) dan Paket Lengkap (tanpa batas / unlimited). Akun Trial dan Paket Murah belum dapat terhubung dengan Founder — silakan upgrade paket Anda untuk membuka chat, kalender janji temu real-time, dan video call 2 arah.',
+      upgradeBtn: 'Pilih Paket Konsultasi',
       recommendationsTitle: 'Rekomendasi Pengelolaan dari Founder',
       chatTitle: 'Chat Konsultan (Kesepakatan Jadwal)',
       chatPlaceholder: 'Diskusikan jadwal janji temu atau kendala keuangan...',
@@ -1292,16 +1336,16 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       registerTab: 'Register MSME',
       founderTab: 'Founder Sign In',
       loginTitle: 'Sign In to Your Business Account',
-      loginSubtitle: 'Enter your Company Name / Account, Password, and CAPTCHA code to continue.',
+      loginSubtitle: 'Enter your Company Name / Account, Password, and 6-digit numeric CAPTCHA to continue.',
       loginIdentifierLabel: 'Company Name / Account',
       accountPlaceholder: 'e.g. Kopi Nusantara Jaya or owner@business.com',
       companyName: 'Company / Business Name',
       password: 'Password',
-      captchaLabel: 'CAPTCHA Verification',
-      captchaPlaceholder: 'Type the CAPTCHA characters above...',
-      captchaRefresh: 'Refresh CAPTCHA',
-      captchaMismatch: 'CAPTCHA does not match. Please try again or refresh.',
-      captchaLoading: 'Loading CAPTCHA...',
+      captchaLabel: 'Numeric CAPTCHA Verification',
+      captchaPlaceholder: 'Type the 6 CAPTCHA digits...',
+      captchaRefresh: 'Refresh Digits',
+      captchaMismatch: 'CAPTCHA digits do not match. Please check or refresh.',
+      captchaLoading: 'Loading digits...',
       securityCode: 'Verification Code',
       requestCodeBtn: 'Refresh',
       codeSentNotice: 'Code:',
@@ -1320,6 +1364,28 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       otherOption: 'Other',
       registerBtn: 'Register & Start 3-Month Trial',
       registerSuccessCode: 'Account created! Your 3-month free trial is now active.',
+      showPasswordLabel: 'Show password',
+      hidePasswordLabel: 'Hide password',
+      forgotPasswordLink: 'Forgot Password?',
+      forgotTitle: 'Reset Password via Email',
+      forgotSubtitle: 'Enter your registered business email to receive a 6-digit verification code.',
+      forgotEmailLabel: 'Registered Email',
+      forgotEmailPlaceholder: 'e.g. owner@business.com',
+      forgotSendCodeBtn: 'Send Verification Code',
+      forgotSendingBtn: 'Sending Code...',
+      forgotCodeLabel: 'Email Verification Code (6 Digits)',
+      forgotCodePlaceholder: 'Enter the 6-digit code from your email...',
+      forgotVerifyBtn: 'Verify Code',
+      forgotVerifyingBtn: 'Verifying...',
+      forgotResendBtn: 'Resend Code',
+      forgotNewPasswordLabel: 'New Password (min. 6 characters)',
+      forgotConfirmPasswordLabel: 'Confirm New Password',
+      forgotPasswordMismatch: 'New password and confirmation do not match.',
+      forgotSaveBtn: 'Save New Password',
+      forgotSavingBtn: 'Saving...',
+      forgotBackToLogin: 'Back to Sign In',
+      forgotPreviewHint: 'Preview Mode (SMTP not configured yet) — Your verification code:',
+      forgotSuccessReset: 'Password updated successfully! Please sign in with your new password.',
     },
     tour: {
       title: 'Cuanrapi Feature Tour',
@@ -1465,8 +1531,8 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           audience: 'Growing MSMEs',
           features: [
             'All Starter Plan features included',
-            'Complete 6-Step Accounting Cycle (Journal to Balance Sheet)',
-            'Physical print, PDF export & Bluetooth thermal printer',
+            '6-Step Accounting Cycle, PDF Export & Bluetooth Printing',
+            'Founder Chat, Appointment & 2-Way Video Call (5x Call Limit)',
           ],
         },
         lengkap: {
@@ -1475,7 +1541,7 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           features: [
             'All Growth Plan features + period-end adjustments',
             'Personalized financial recommendations from Founders',
-            'Live Consultant Chat, Appointment Calendar & 2-Way Video Call',
+            'Unlimited Founder Chat, Calendar & 2-Way Video Calls',
           ],
         },
       },
@@ -1483,10 +1549,10 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     consultation: {
       title: 'Founder Recommendations & 2-Way Virtual Consultation',
       subtitle: 'Review personalized financial guidance and hold live two-way video consultations with CuanRapi founders.',
-      lockedTitle: 'Exclusive to Paket Lengkap (Rp 500.000)',
+      lockedTitle: 'Available in Paket Sedang (5x Limit) & Paket Lengkap (Unlimited)',
       lockedDesc:
-        'Live network access to CuanRapi Founders is exclusive to Paket Lengkap members. Trial, Paket Murah, and Paket Sedang accounts cannot connect to Founders — upgrade to Paket Lengkap to unlock real-time scheduling and 2-way virtual video calls.',
-      upgradeBtn: 'Upgrade to Paket Lengkap',
+        'Live network access to CuanRapi Founders is unlocked on Paket Sedang (up to 5 calls) and Paket Lengkap (unlimited calls). Trial and Paket Murah accounts cannot connect to Founders — upgrade your plan to unlock real-time scheduling and 2-way virtual video calls.',
+      upgradeBtn: 'Upgrade Consultation Plan',
       recommendationsTitle: 'Management Recommendations from Founders',
       chatTitle: 'Consultant Chat (Schedule Agreement)',
       chatPlaceholder: 'Discuss consultation times or financial questions...',
@@ -1862,16 +1928,16 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       registerTab: '企业注册',
       founderTab: '创始人登录',
       loginTitle: '登录您的企业账户',
-      loginSubtitle: '请输入公司名称 / 账号、登录密码及 CAPTCHA 验证码以继续。',
+      loginSubtitle: '请输入公司名称 / 账号、登录密码及 6 位数字 CAPTCHA 验证码以继续。',
       loginIdentifierLabel: '公司名称 / 账号',
       accountPlaceholder: '例如：Kopi Nusantara Jaya 或 owner@business.com',
       companyName: '公司 / 商号名称',
       password: '登录密码',
-      captchaLabel: 'CAPTCHA 安全验证',
-      captchaPlaceholder: '请输入上方图形中的字符...',
-      captchaRefresh: '刷新验证码',
-      captchaMismatch: 'CAPTCHA 验证码不匹配，请核对或刷新重试。',
-      captchaLoading: '正在加载验证码...',
+      captchaLabel: '数字 CAPTCHA 安全验证',
+      captchaPlaceholder: '请输入上方 6 位数字验证码...',
+      captchaRefresh: '刷新数字验证码',
+      captchaMismatch: 'CAPTCHA 数字不匹配，请核对或刷新重试。',
+      captchaLoading: '正在加载数字验证码...',
       securityCode: '验证码',
       requestCodeBtn: '刷新',
       codeSentNotice: '验证码：',
@@ -1890,6 +1956,28 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       otherOption: '其他',
       registerBtn: '注册并开启 3 个月免费试用',
       registerSuccessCode: '注册成功！您的 3 个月免费试用期已激活。',
+      showPasswordLabel: '显示密码',
+      hidePasswordLabel: '隐藏密码',
+      forgotPasswordLink: '忘记密码？',
+      forgotTitle: '通过邮箱重置密码',
+      forgotSubtitle: '请输入您注册的企业邮箱以接收 6 位数字验证码。',
+      forgotEmailLabel: '已注册邮箱',
+      forgotEmailPlaceholder: '例如：owner@business.com',
+      forgotSendCodeBtn: '发送验证码',
+      forgotSendingBtn: '正在发送...',
+      forgotCodeLabel: '邮箱验证码（6 位数字）',
+      forgotCodePlaceholder: '请输入邮箱收到的 6 位数字验证码...',
+      forgotVerifyBtn: '验证验证码',
+      forgotVerifyingBtn: '正在验证...',
+      forgotResendBtn: '重新发送验证码',
+      forgotNewPasswordLabel: '设置新密码（至少 6 位）',
+      forgotConfirmPasswordLabel: '确认新密码',
+      forgotPasswordMismatch: '两次输入的新密码不一致。',
+      forgotSaveBtn: '保存新密码',
+      forgotSavingBtn: '正在保存...',
+      forgotBackToLogin: '返回登录',
+      forgotPreviewHint: '预览模式（尚未配置 SMTP 邮件服务器）— 您的验证码：',
+      forgotSuccessReset: '密码已成功更新！请使用新密码重新登录。',
     },
     tour: {
       title: 'Cuanrapi 功能引导教程',
@@ -2035,8 +2123,8 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           audience: '成长期中小微企业',
           features: [
             '包含基础套餐全部功能',
-            '完整 6 步会计循环（日记账至资产负债表）',
-            '支持纸质打印、PDF 导出与蓝牙小票打印',
+            '完整 6 步会计循环、PDF 导出与蓝牙小票打印',
+            '创始人顾问聊天与双向视频通话（限 5 次通话）',
           ],
         },
         lengkap: {
@@ -2045,7 +2133,7 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
           features: [
             '包含成长套餐全部功能及期末调整分录',
             '创始人团队一对一财务管理建议',
-            '顾问实时聊天、预约日历与双向视频通话',
+            '顾问实时聊天、预约日历与不限次数双向视频通话',
           ],
         },
       },
@@ -2053,10 +2141,10 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
     consultation: {
       title: '创始人管理建议与双向视频咨询',
       subtitle: '与 CuanRapi 创始团队在线沟通并预约一对一双向视频财务辅导。',
-      lockedTitle: '完整套餐专属通道 (Rp 500.000)',
+      lockedTitle: '开放于成长套餐 (限 5 次) 与完整套餐 (不限次数)',
       lockedDesc:
-        '与创始人实时连线咨询仅向完整套餐用户开放。试用版、基础套餐 (Paket Murah) 与进阶套餐 (Paket Sedang) 无法连接创始人网络，请升级至完整套餐以解锁实时预约与双向视频通话。',
-      upgradeBtn: '升级至完整套餐',
+        '与创始人实时连线咨询向成长套餐（最多 5 次通话）与完整套餐（不限次数）用户开放。试用版与基础套餐 (Paket Murah) 暂不支持连接创始人网络，请升级套餐以解锁实时预约与双向视频通话。',
+      upgradeBtn: '升级咨询套餐',
       recommendationsTitle: '创始人财务管理建议',
       chatTitle: '顾问聊天（预约沟通）',
       chatPlaceholder: '与顾问沟通预约时间或财务疑问...',

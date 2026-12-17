@@ -43,6 +43,38 @@ export const ACCOUNTING_PRESETS: AccountingPreset[] = [
     },
   },
   {
+    key: 'collect_receivable',
+    category: 'asset',
+    debitAccount: '101 - Kas / Bank',
+    creditAccount: '102 - Piutang Usaha',
+    labels: {
+      id: 'Terima Pelunasan Piutang Pelanggan',
+      en: 'Customer Receivable Collection',
+      zh: '收回客户应收账款',
+    },
+    hint: {
+      id: 'Pelanggan melunasi tagihan penjualan tempo sebelumnya',
+      en: 'Customer pays an existing receivable balance',
+      zh: '客户结清前期赊销欠款',
+    },
+  },
+  {
+    key: 'other_income',
+    category: 'revenue',
+    debitAccount: '101 - Kas / Bank',
+    creditAccount: '402 - Pendapatan Lain-lain',
+    labels: {
+      id: 'Pendapatan Lain-lain (Komisi / Jasa Tambahan)',
+      en: 'Other Income (Commission / Service Fee)',
+      zh: '其他业务收入（佣金 / 附加服务费）',
+    },
+    hint: {
+      id: 'Pemasukan usaha di luar penjualan produk utama',
+      en: 'Non-core business income such as commissions or tips',
+      zh: '主营销售以外的佣金或附加收入',
+    },
+  },
+  {
     key: 'raw_materials',
     category: 'cogs',
     debitAccount: '501 - Harga Pokok Penjualan / Bahan Baku',
@@ -194,7 +226,7 @@ export function getSuggestedPresetKeysForBusiness(businessType: string): string[
     return ['cash_sales', 'raw_materials', 'packaging_marketing', 'salary_expense', 'rent_utility', 'equipment_asset'];
   }
   if (lower.includes('jasa') || lower.includes('service') || lower.includes('服务')) {
-    return ['cash_sales', 'credit_sales', 'salary_expense', 'rent_utility', 'equipment_asset', 'owner_capital'];
+    return ['cash_sales', 'credit_sales', 'collect_receivable', 'salary_expense', 'rent_utility', 'owner_capital'];
   }
-  return ['cash_sales', 'raw_materials', 'salary_expense', 'rent_utility', 'packaging_marketing', 'owner_capital'];
+  return ['cash_sales', 'raw_materials', 'salary_expense', 'rent_utility', 'collect_receivable', 'owner_capital'];
 }

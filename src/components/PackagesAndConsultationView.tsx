@@ -118,13 +118,17 @@ export function PackagesAndConsultationView({
   const [callStatus, setCallStatus] = useState('');
   const callRoomRef = useRef<HTMLDivElement | null>(null);
 
-  const hasFullPackage = user?.plan === 'lengkap';
+  const SEDANG_CALL_LIMIT = 5;
+  const isEligiblePackage = user?.plan === 'lengkap' || user?.plan === 'sedang';
+  const sedangCallsUsed = user?.consultCallsUsed ?? 0;
+  const sedangRemaining = Math.max(0, SEDANG_CALL_LIMIT - sedangCallsUsed);
+  const isQuotaExhausted = user?.plan === 'sedang' && sedangRemaining <= 0;
+  const canAccessConsult = isEligiblePackage && !isQuotaExhausted;
   const effectiveRoomId = user ? `room-${user.id}` : '';
 
   const {
     localVideoRef,
     remoteVideoRef,
-    remoteAudioRef,
     onlinePeers,
     messages,
     setMessages,
@@ -137,6 +141,8 @@ export function PackagesAndConsultationView({
     remoteHasAudio,
     audioBlocked,
     connectionState,
+    connectionError,
+    uiStatus,
     remotePeer,
     remotePeerInCall,
     startCallWithStream,
@@ -152,7 +158,7 @@ export function PackagesAndConsultationView({
     role: 'client',
     displayName: user ? user.ownerName : 'Pengguna UMKM',
     roleLabel: user ? `User · ${user.companyName}` : 'User UMKM',
-    enabled: Boolean(user && hasFullPackage && effectiveRoomId),
+    enabled: Boolean(user && canAccessConsult && effectiveRoomId),
     onAccessDenied: (reason) => {
       setAppointmentNotice({ kind: 'error', text: reason });
     },
@@ -215,9 +221,9 @@ export function PackagesAndConsultationView({
     return recs;
   }, [transactions]);
 
-  // Fetch appointments & messages (Paket Lengkap ONLY)
+  // Fetch appointments & messages (Paket Sedang max 5x & Paket Lengkap Unlimited)
   useEffect(() => {
-    if (!token || !user || !hasFullPackage) {
+    if (!token || !user || !canAccessConsult) {
       setAppointments([]);
       return;
     }
@@ -253,12 +259,12 @@ export function PackagesAndConsultationView({
       window.removeEventListener('focus', handleResume);
       document.removeEventListener('visibilitychange', handleResume);
     };
-  }, [token, user, hasFullPackage, effectiveRoomId, setMessages]);
+  }, [token, user, canAccessConsult, effectiveRoomId, setMessages]);
 
   // Safety real-time polling while awaiting Founder ACC or browsing consultations
   const hasPendingAcc = appointments.some((a) => a.status === 'requested');
   useEffect(() => {
-    if (!token || !user || !hasFullPackage || !effectiveRoomId) return;
+    if (!token || !user || !canAccessConsult || !effectiveRoomId) return;
     const intervalMs = hasPendingAcc ? 7000 : 18000;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
@@ -277,7 +283,7 @@ export function PackagesAndConsultationView({
         .catch(() => {});
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [token, user, hasFullPackage, hasPendingAcc, effectiveRoomId]);
+  }, [token, user, canAccessConsult, hasPendingAcc, effectiveRoomId]);
 
   const handleConfirmPayment = async (e: FormEvent) => {
     e.preventDefault();
@@ -396,6 +402,18 @@ export function PackagesAndConsultationView({
   };
 
   const confirmedAppointments = appointments.filter((a) => a.status === 'confirmed');
+  const latestConfirmedAppointment =
+    confirmedAppointments.length > 0
+      ? confirmedAppointments[confirmedAppointments.length - 1]
+      : null;
+  const latestAppointment =
+    appointments.length > 0 ? appointments[appointments.length - 1] : null;
+  const activeCallFounderName =
+    remotePeerInCall?.name ||
+    remotePeer?.name ||
+    latestConfirmedAppointment?.consultantName ||
+    latestAppointment?.consultantName ||
+    t.consultation.consultantMode;
 
   return (
     <div className="space-y-12 pb-16">
@@ -499,10 +517,10 @@ export function PackagesAndConsultationView({
         {checkoutPlan && (
           <form
             onSubmit={handleConfirmPayment}
-            className="rounded-2xl border-2 border-[#0a2472] dark:border-[#5eaf73] bg-[#eaf1ff] dark:bg-[#051650] p-6 md:p-8 space-y-6"
+            className="rounded-2xl border-2 border-[#0a2472] dark:border-[#5eaf73] bg-[#eaf1ff] dark:bg-[#051650] p-4 sm:p-6 md:p-8 space-y-6"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#0a2472]/10 dark:border-white/10 pb-4">
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-display text-xl font-bold text-[#00072d] dark:text-white">
                   {t.packages.paymentTitle} — {checkoutPlan.name}
                 </h3>
@@ -510,7 +528,7 @@ export function PackagesAndConsultationView({
                   {t.packages.paymentSubtitle}
                 </p>
               </div>
-              <p className="font-mono-num text-2xl font-bold text-[#0a2472] dark:text-[#5eaf73]">
+              <p className="font-mono-num text-2xl font-bold text-[#0a2472] dark:text-[#5eaf73] shrink-0">
                 {formatIDR(checkoutPlan.price)}
               </p>
             </div>
@@ -536,14 +554,14 @@ export function PackagesAndConsultationView({
               ))}
             </div>
 
-            <div className="rounded-xl border border-[#0a2472]/20 dark:border-white/20 bg-white dark:bg-[#00072d] p-5 flex flex-col md:flex-row items-center gap-6">
+            <div className="rounded-xl border border-[#0a2472]/20 dark:border-white/20 bg-white dark:bg-[#00072d] p-4 sm:p-5 flex flex-col md:flex-row items-center gap-6">
               <button
                 type="button"
                 onMouseEnter={() => setBarcodeDirected(true)}
                 onPointerEnter={() => setBarcodeDirected(true)}
                 onFocus={() => setBarcodeDirected(true)}
                 onClick={() => setBarcodeDirected(true)}
-                className={`group relative w-56 sm:w-64 shrink-0 overflow-hidden rounded-xl border-2 bg-white p-2 shadow-sm transition-all cursor-pointer focus:outline-none ${
+                className={`group relative w-44 sm:w-56 md:w-64 max-w-full shrink-0 overflow-hidden rounded-xl border-2 bg-white p-2 shadow-sm transition-all cursor-pointer focus:outline-none ${
                   barcodeDirected
                     ? 'border-[#5eaf73] ring-4 ring-[#5eaf73]/25 scale-[1.01]'
                     : 'border-[#0a2472]/25 hover:border-[#5eaf73]'
@@ -645,41 +663,96 @@ export function PackagesAndConsultationView({
           </div>
         </div>
 
-        {!user || !hasFullPackage ? (
-          <div className="rounded-2xl border border-[#0a2472]/20 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/75 p-8 text-center space-y-4">
+        {!user || !canAccessConsult ? (
+          <div className="rounded-2xl border border-[#0a2472]/20 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/75 p-5 sm:p-8 text-center space-y-4">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#0a2472]/10 dark:bg-white/10 text-[#0a2472] dark:text-[#5eaf73]">
               <Lock className="h-6 w-6" />
             </div>
             <h3 className="font-display text-xl font-bold text-[#00072d] dark:text-white">
-              {t.consultation.lockedTitle}
+              {isQuotaExhausted
+                ? 'Kuota 5x Panggilan Paket Sedang Telah Habis'
+                : t.consultation.lockedTitle}
             </h3>
             {user && (
               <p className="inline-block rounded-lg border border-amber-400/50 bg-amber-100/80 dark:bg-amber-950/50 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
                 {t.packages.activePlanLabel}: <span className="uppercase">{user.plan}</span>
+                {user.plan === 'sedang' && (
+                  <span className="ml-1.5 font-mono-num">
+                    ({sedangCallsUsed}/{SEDANG_CALL_LIMIT}x)
+                  </span>
+                )}
               </p>
             )}
             <p className="mx-auto max-w-xl text-sm text-[#051650]/75 dark:text-[#eef3ff]/75">
-              {t.consultation.lockedDesc}
+              {isQuotaExhausted
+                ? `Anda sudah menggunakan seluruh ${SEDANG_CALL_LIMIT}x kuota panggilan konsultasi dengan Founder pada Paket Sedang. Tingkatkan ke Paket Lengkap untuk konsultasi & video call 2 arah tanpa batas (Unlimited).`
+                : t.consultation.lockedDesc}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                if (!user) {
-                  onGoToAuth();
-                } else {
-                  setCheckoutPlanId('lengkap');
-                  setBarcodeDirected(false);
-                }
-              }}
-              className="rounded-xl bg-[#0a2472] hover:bg-[#123499] dark:bg-[#1f47b2] px-6 py-3 text-sm font-semibold text-white cursor-pointer"
-            >
-              {t.consultation.upgradeBtn}
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {!isQuotaExhausted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!user) {
+                      onGoToAuth();
+                    } else {
+                      setCheckoutPlanId('sedang');
+                      setBarcodeDirected(false);
+                    }
+                  }}
+                  className="rounded-xl border border-[#0a2472] dark:border-white/25 bg-white dark:bg-[#00072d] hover:bg-[#dbe7ff] px-5 py-3 text-sm font-semibold text-[#0a2472] dark:text-white cursor-pointer"
+                >
+                  Paket Sedang (5x Call)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    onGoToAuth();
+                  } else {
+                    setCheckoutPlanId('lengkap');
+                    setBarcodeDirected(false);
+                  }
+                }}
+                className="rounded-xl bg-[#0a2472] hover:bg-[#123499] dark:bg-[#1f47b2] px-6 py-3 text-sm font-semibold text-white cursor-pointer"
+              >
+                {t.consultation.upgradeBtn}
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-8">
+            {/* Call Quota Status Banner */}
+            <div
+              className={`rounded-2xl border px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-semibold ${
+                user.plan === 'lengkap'
+                  ? 'border-[#5eaf73]/50 bg-[#5eaf73]/15 text-[#14532d] dark:text-[#bbf7d0]'
+                  : 'border-[#123499]/30 bg-[#eaf1ff] dark:bg-[#051650] text-[#00072d] dark:text-white'
+              }`}
+            >
+              <span>
+                {user.plan === 'lengkap'
+                  ? 'Paket Lengkap · Konsultasi & Video Call 2 Arah Founder Tanpa Batas (Unlimited)'
+                  : `Paket Sedang · Tersisa ${sedangRemaining} dari ${SEDANG_CALL_LIMIT} kuota panggilan konsultasi dengan Founder (terpakai ${sedangCallsUsed}/${SEDANG_CALL_LIMIT}x)`}
+              </span>
+              {user.plan === 'sedang' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCheckoutPlanId('lengkap');
+                    setBarcodeDirected(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="self-start sm:self-auto rounded-lg bg-[#0a2472] hover:bg-[#123499] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer shrink-0"
+                >
+                  Upgrade ke Unlimited
+                </button>
+              )}
+            </div>
+
             {/* Founder Recommendations Box */}
-            <div className="rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-6">
+            <div className="rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-4 sm:p-6">
               <h3 className="font-display text-lg font-bold text-[#00072d] dark:text-white">
                 {t.consultation.recommendationsTitle}
               </h3>
@@ -696,16 +769,16 @@ export function PackagesAndConsultationView({
 
             {/* Fitur User: Masuk / Gabung ke Panggilan Langsung */}
             <div
-              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 px-5 py-4 ${
+              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 px-4 sm:px-5 py-4 ${
                 remotePeerInCall || remotePeer
                   ? 'border-[#5eaf73] bg-[#5eaf73]/15 text-[#00072d] dark:text-white'
                   : 'border-[#0a2472]/25 dark:border-white/20 bg-[#eaf1ff] dark:bg-[#051650]/85 text-[#00072d] dark:text-white'
               }`}
             >
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[#123499] dark:text-[#5eaf73]">
                   <Radio
-                    className={`h-4 w-4 ${
+                    className={`h-4 w-4 shrink-0 ${
                       remotePeerInCall || remotePeer ? 'text-[#2d7a47] dark:text-[#5eaf73] animate-pulse' : ''
                     }`}
                   />
@@ -740,7 +813,7 @@ export function PackagesAndConsultationView({
             {/* Consultant Chat + Web Appointment Calendar */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Real-time WebSocket Chat */}
-              <div className="lg:col-span-6 rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 flex flex-col h-[460px]">
+              <div className="lg:col-span-6 min-w-0 rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 flex flex-col h-[420px] sm:h-[460px]">
                 <div className="border-b border-[#0a2472]/10 dark:border-white/10 p-4 flex items-center justify-between">
                   <div className="flex items-center gap-2 font-display font-bold text-sm text-[#00072d] dark:text-white">
                     <MessageSquare className="h-4 w-4 text-[#123499] dark:text-[#5eaf73]" />
@@ -797,7 +870,7 @@ export function PackagesAndConsultationView({
               </div>
 
               {/* Web Appointment Calendar */}
-              <div className="lg:col-span-6 rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-5 space-y-4">
+              <div className="lg:col-span-6 min-w-0 rounded-2xl border border-[#0a2472]/15 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/80 p-4 sm:p-5 space-y-4">
                 <div className="flex items-center gap-2 font-display font-bold text-base text-[#00072d] dark:text-white">
                   <Calendar className="h-4 w-4 text-[#123499] dark:text-[#5eaf73]" />
                   <span>{t.consultation.calendarTitle}</span>
@@ -884,10 +957,10 @@ export function PackagesAndConsultationView({
                   {appointments.map((app) => (
                     <div
                       key={app.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-[#0a2472]/12 dark:border-white/12 bg-[#f8faff] dark:bg-[#00072d]/50 p-3 text-xs"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#0a2472]/12 dark:border-white/12 bg-[#f8faff] dark:bg-[#00072d]/50 p-3 text-xs"
                     >
-                      <div>
-                        <p className="font-semibold text-[#00072d] dark:text-white">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#00072d] dark:text-white break-words">
                           {app.date} · {app.time} — {app.topic}
                         </p>
                         <p className="text-[#051650]/70 dark:text-[#eef3ff]/70">
@@ -929,19 +1002,20 @@ export function PackagesAndConsultationView({
               roomId={effectiveRoomId}
               title={t.consultation.videoCallTitle}
               subtitle={
-                confirmedAppointments.length > 0
-                  ? `${confirmedAppointments[0].date} ${confirmedAppointments[0].time} (${confirmedAppointments[0].consultantName})`
+                latestConfirmedAppointment
+                  ? `${latestConfirmedAppointment.date} ${latestConfirmedAppointment.time} (${activeCallFounderName})`
+                  : remotePeerInCall || remotePeer
+                  ? `${activeCallFounderName} · ${remotePeerInCall?.roleLabel || remotePeer?.roleLabel || t.consultation.consultantMode}`
                   : t.consultation.ruleNotice
               }
               selfName={user.ownerName}
               selfRoleLabel={`User · ${user.companyName}`}
-              partnerFallbackName={confirmedAppointments[0]?.consultantName || t.consultation.consultantMode}
+              partnerFallbackName={activeCallFounderName}
               partnerRoleLabel={t.consultation.consultantMode}
               localVideoRef={localVideoRef}
               remoteVideoRef={remoteVideoRef}
-              remoteAudioRef={remoteAudioRef}
               inCall={inCall}
-              canStartCall={hasFullPackage}
+              canStartCall={canAccessConsult}
               camActive={camActive}
               micActive={micActive}
               speakerActive={speakerActive}
@@ -950,6 +1024,8 @@ export function PackagesAndConsultationView({
               remoteHasAudio={remoteHasAudio}
               audioBlocked={audioBlocked}
               connectionState={connectionState}
+              connectionError={connectionError}
+              uiStatus={uiStatus}
               remotePeer={remotePeer}
               remotePeerInCall={remotePeerInCall}
               messages={messages}

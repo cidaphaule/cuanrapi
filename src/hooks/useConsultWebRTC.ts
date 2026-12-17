@@ -11,15 +11,47 @@ interface UseConsultWebRTCOptions {
   onAccessDenied?: (reason: string) => void;
 }
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
+/**
+ * Konfigurasi STUN & TURN WebRTC:
+ * - STUN publik Google untuk menemukan alamat IP/port publik.
+ * - TURN (opsional via env VITE_TURN_URLS, VITE_TURN_USERNAME, VITE_TURN_CREDENTIAL)
+ *   diperlukan jika peserta berada di balik firewall/symmetric NAT ketat.
+ *   Penyedia TURN gratis/terkelola yang direkomendasikan: Metered.ca (Open Relay) atau Twilio Network Traversal.
+ */
+function buildRtcConfiguration(): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ],
-  iceCandidatePoolSize: 4,
-};
+  ];
+
+  const turnUrlsRaw = (import.meta.env.VITE_TURN_URLS as string | undefined)?.trim();
+  const turnUsername = (import.meta.env.VITE_TURN_USERNAME as string | undefined)?.trim();
+  const turnCredential = (import.meta.env.VITE_TURN_CREDENTIAL as string | undefined)?.trim();
+
+  if (turnUrlsRaw) {
+    const urls = turnUrlsRaw
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      iceServers.push({
+        urls,
+        ...(turnUsername ? { username: turnUsername } : {}),
+        ...(turnCredential ? { credential: turnCredential } : {}),
+      });
+    }
+  }
+
+  return {
+    iceServers,
+    iceCandidatePoolSize: 4,
+  };
+}
+
+const RTC_CONFIG = buildRtcConfiguration();
+const DISCONNECT_GRACE_MS = 4000;
+
+export type UiCallStatus = 'idle' | 'connecting' | 'connected' | 'failed';
 
 export function useConsultWebRTC({
   roomId,
@@ -35,15 +67,23 @@ export function useConsultWebRTC({
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
-  const pendingJoinCallRef = useRef<{ camActive: boolean; micActive: boolean } | null>(null);
+  const pendingJoinCallRef = useRef<{
+    camActive: boolean;
+    micActive: boolean;
+    callSessionId: string;
+  } | null>(null);
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoElRef = useRef<HTMLVideoElement | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const signalingQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   const inCallRef = useRef(false);
   const camActiveRef = useRef(true);
   const micActiveRef = useRef(true);
   const speakerActiveRef = useRef(true);
+  const offerCreatedRef = useRef(false);
+  const iceRestartAttemptedRef = useRef(false);
+  const disconnectTimerRef = useRef<number | null>(null);
+  const callSessionIdRef = useRef<string>('');
   const roleLabelRef = useRef(roleLabel);
   roleLabelRef.current = roleLabel;
 
@@ -66,6 +106,57 @@ export function useConsultWebRTC({
   const [remoteHasAudio, setRemoteHasAudio] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [connectionState, setConnectionState] = useState<string>('idle');
+  const [connectionError, setConnectionError] = useState<string>('');
+
+  const clearDisconnectTimer = useCallback(() => {
+    if (disconnectTimerRef.current !== null) {
+      window.clearTimeout(disconnectTimerRef.current);
+      disconnectTimerRef.current = null;
+    }
+  }, []);
+
+  const attachLocalStreamToElement = useCallback((stream: MediaStream | null) => {
+    const el = localVideoElRef.current;
+    if (!el) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.muted = true;
+    if (stream) {
+      el.play().catch((err) => {
+        console.warn('[WebRTC] Gagal memutar preview video lokal:', err);
+      });
+    }
+  }, []);
+
+  const playRemoteVideoElement = useCallback(async (videoEl: HTMLVideoElement) => {
+    videoEl.muted = !speakerActiveRef.current;
+    videoEl.volume = speakerActiveRef.current ? 1 : 0;
+    try {
+      await videoEl.play();
+      setAudioBlocked(false);
+    } catch (err) {
+      console.warn('[WebRTC] Autoplay video/audio remote diblokir browser:', err);
+      setAudioBlocked(true);
+    }
+  }, []);
+
+  const attachRemoteStreamToElement = useCallback(
+    (stream: MediaStream | null) => {
+      const videoEl = remoteVideoElRef.current;
+      if (!videoEl) return;
+      if (videoEl.srcObject !== stream) {
+        videoEl.srcObject = stream;
+      }
+      if (stream) {
+        void playRemoteVideoElement(videoEl);
+      } else {
+        videoEl.muted = false;
+        setAudioBlocked(false);
+      }
+    },
+    [playRemoteVideoElement]
+  );
 
   const localVideoRef = useCallback((el: HTMLVideoElement | null) => {
     localVideoElRef.current = el;
@@ -78,96 +169,119 @@ export function useConsultWebRTC({
     }
   }, []);
 
-  const remoteVideoRef = useCallback((el: HTMLVideoElement | null) => {
-    remoteVideoElRef.current = el;
-    if (el && remoteStreamRef.current) {
-      if (el.srcObject !== remoteStreamRef.current) {
-        el.srcObject = remoteStreamRef.current;
+  const remoteVideoRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      remoteVideoElRef.current = el;
+      if (el && remoteStreamRef.current) {
+        if (el.srcObject !== remoteStreamRef.current) {
+          el.srcObject = remoteStreamRef.current;
+        }
+        void playRemoteVideoElement(el);
       }
-      el.muted = true;
-      el.play().catch(() => {});
-    }
-  }, []);
-
-  const attachLocalStreamToElement = useCallback((stream: MediaStream | null) => {
-    const el = localVideoElRef.current;
-    if (!el) return;
-    if (el.srcObject !== stream) {
-      el.srcObject = stream;
-    }
-    el.muted = true;
-    if (stream) {
-      el.play().catch(() => {});
-    }
-  }, []);
-
-  const attachRemoteStreamToElements = useCallback((stream: MediaStream | null) => {
-    const videoEl = remoteVideoElRef.current;
-    if (videoEl) {
-      if (videoEl.srcObject !== stream) {
-        videoEl.srcObject = stream;
-      }
-      videoEl.muted = true; // Dedicated audio element carries speaker output
-      if (stream) {
-        videoEl.play().catch(() => {});
-      }
-    }
-
-    const audioEl = remoteAudioRef.current;
-    if (audioEl) {
-      if (audioEl.srcObject !== stream) {
-        audioEl.srcObject = stream;
-      }
-      audioEl.muted = !speakerActiveRef.current;
-      audioEl.volume = 1;
-      if (stream && stream.getAudioTracks().length > 0) {
-        audioEl
-          .play()
-          .then(() => setAudioBlocked(false))
-          .catch(() => {
-            setAudioBlocked(true);
-          });
-      }
-    }
-  }, []);
+    },
+    [playRemoteVideoElement]
+  );
 
   const unlockRemoteAudio = useCallback(() => {
     speakerActiveRef.current = true;
     setSpeakerActive(true);
-    const audioEl = remoteAudioRef.current;
-    if (audioEl) {
-      audioEl.muted = false;
-      audioEl.volume = 1;
-      audioEl
-        .play()
-        .then(() => {
+    const videoEl = remoteVideoElRef.current;
+    if (videoEl) {
+      videoEl.muted = false;
+      videoEl.volume = 1;
+      void (async () => {
+        try {
+          await videoEl.play();
           setAudioBlocked(false);
-        })
-        .catch(() => {});
+          console.log('[WebRTC] Suara remote diaktifkan oleh pengguna.');
+        } catch (err) {
+          console.warn('[WebRTC] Masih gagal mengaktifkan audio remote:', err);
+          setAudioBlocked(true);
+        }
+      })();
     }
   }, []);
 
   const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
-    if (!pc.remoteDescription) return;
+    if (!pc.remoteDescription || !pc.remoteDescription.type) return;
     while (pendingIceRef.current.length > 0) {
       const candidate = pendingIceRef.current.shift();
-      if (candidate) {
-        await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+      if (!candidate) continue;
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        console.log('[WebRTC] ICE candidate dari antrean berhasil ditambahkan.');
+      } catch (err) {
+        console.warn('[WebRTC] Gagal menambahkan ICE candidate dari antrean:', err);
       }
     }
   }, []);
 
-  const setupPeerConnection = useCallback(
-    (stream: MediaStream) => {
-      if (pcRef.current) {
-        pcRef.current.onicecandidate = null;
-        pcRef.current.ontrack = null;
-        pcRef.current.onconnectionstatechange = null;
-        pcRef.current.oniceconnectionstatechange = null;
-        pcRef.current.close();
-        pcRef.current = null;
-      }
-      pendingIceRef.current = [];
+  const closePeerConnection = useCallback(() => {
+    clearDisconnectTimer();
+    offerCreatedRef.current = false;
+    pendingIceRef.current = [];
+    if (pcRef.current) {
+      pcRef.current.onicecandidate = null;
+      pcRef.current.ontrack = null;
+      pcRef.current.onconnectionstatechange = null;
+      pcRef.current.oniceconnectionstatechange = null;
+      pcRef.current.onsignalingstatechange = null;
+      pcRef.current.onicegatheringstatechange = null;
+      pcRef.current.close();
+      pcRef.current = null;
+    }
+  }, [clearDisconnectTimer]);
+
+  const sendCallerOffer = useCallback(async (isIceRestart = false) => {
+    if (role !== 'client') {
+      console.warn('[WebRTC] Callee (Konsultan) tidak diperbolehkan membuat offer.');
+      return;
+    }
+    const pc = pcRef.current;
+    const ws = wsRef.current;
+    if (!pc || !inCallRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+    if (!isIceRestart && offerCreatedRef.current) {
+      return;
+    }
+    if (pc.signalingState !== 'stable' && !isIceRestart) {
+      console.log('[WebRTC] Melewati createOffer karena signalingState:', pc.signalingState);
+      return;
+    }
+
+    try {
+      offerCreatedRef.current = true;
+      setConnectionState('connecting');
+      setConnectionError('');
+      const offer = await pc.createOffer(isIceRestart ? { iceRestart: true } : undefined);
+      await pc.setLocalDescription(offer);
+      console.log(
+        `[WebRTC] Offer dibuat & dikirim oleh Caller (client)${isIceRestart ? ' [ICE Restart]' : ''}.`
+      );
+      ws.send(
+        JSON.stringify({
+          type: 'webrtc:offer',
+          sdp: pc.localDescription,
+          isIceRestart,
+        })
+      );
+    } catch (err) {
+      offerCreatedRef.current = false;
+      console.error('[WebRTC] Gagal membuat/mengirim offer:', err);
+    }
+  }, [role]);
+
+  const createSessionPeerConnection = useCallback(
+    (stream: MediaStream): RTCPeerConnection => {
+      closePeerConnection();
+      iceRestartAttemptedRef.current = false;
+
+      console.log('[WebRTC] Membuat RTCPeerConnection baru untuk sesi:', {
+        role,
+        roomId,
+        videoTracks: stream.getVideoTracks().length,
+        audioTracks: stream.getAudioTracks().length,
+      });
 
       const pc = new RTCPeerConnection(RTC_CONFIG);
       pcRef.current = pc;
@@ -175,62 +289,73 @@ export function useConsultWebRTC({
       const remoteStream = new MediaStream();
       remoteStreamRef.current = remoteStream;
 
+      // WAJIB: addTrack semua track lokal SEBELUM createOffer / createAnswer
       const videoTracks = stream.getVideoTracks();
       const audioTracks = stream.getAudioTracks();
 
       if (videoTracks.length > 0) {
-        videoTracks.forEach((track) => pc.addTrack(track, stream));
-      } else if (role === 'consultant') {
-        // Consultant (offerer) explicitly opens a recvonly video m-line so user's video still arrives
+        videoTracks.forEach((track) => {
+          pc.addTrack(track, stream);
+        });
+      } else {
         pc.addTransceiver('video', { direction: 'recvonly' });
       }
 
       if (audioTracks.length > 0) {
-        audioTracks.forEach((track) => pc.addTrack(track, stream));
-      } else if (role === 'consultant') {
-        // Consultant (offerer) explicitly opens a recvonly audio m-line so user's audio still arrives
+        audioTracks.forEach((track) => {
+          pc.addTrack(track, stream);
+        });
+      } else {
         pc.addTransceiver('audio', { direction: 'recvonly' });
       }
 
       pc.ontrack = (event) => {
-        const targetStream = remoteStreamRef.current ?? new MediaStream();
-        remoteStreamRef.current = targetStream;
+        console.log('[WebRTC] TRACK REMOTE DITERIMA:', event.track.kind, {
+          trackId: event.track.id,
+          readyState: event.track.readyState,
+          streamsCount: event.streams?.length ?? 0,
+        });
 
+        let targetStream: MediaStream;
         if (event.streams && event.streams[0]) {
-          event.streams[0].getTracks().forEach((t) => {
-            if (!targetStream.getTracks().some((existing) => existing.id === t.id)) {
-              targetStream.addTrack(t);
-            }
-          });
-        } else if (
-          !targetStream.getTracks().some((existing) => existing.id === event.track.id)
-        ) {
-          targetStream.addTrack(event.track);
+          targetStream = event.streams[0];
+          remoteStreamRef.current = targetStream;
+        } else {
+          const assembled = remoteStreamRef.current ?? new MediaStream();
+          if (!assembled.getTracks().some((t) => t.id === event.track.id)) {
+            assembled.addTrack(event.track);
+          }
+          targetStream = assembled;
+          remoteStreamRef.current = targetStream;
         }
 
         if (event.track.kind === 'video') {
           setRemoteHasVideo(true);
           event.track.onunmute = () => {
+            console.log('[WebRTC] Track video remote unmute.');
             setRemoteHasVideo(true);
-            attachRemoteStreamToElements(targetStream);
+            attachRemoteStreamToElement(targetStream);
           };
           event.track.onended = () => setRemoteHasVideo(false);
         }
         if (event.track.kind === 'audio') {
           setRemoteHasAudio(true);
           event.track.onunmute = () => {
+            console.log('[WebRTC] Track audio remote unmute.');
             setRemoteHasAudio(true);
-            attachRemoteStreamToElements(targetStream);
+            attachRemoteStreamToElement(targetStream);
           };
           event.track.onended = () => setRemoteHasAudio(false);
         }
 
         setRemoteConnected(true);
-        attachRemoteStreamToElements(targetStream);
+        setConnectionError('');
+        attachRemoteStreamToElement(targetStream);
       };
 
       pc.onicecandidate = (event) => {
         if (event.candidate && wsRef.current?.readyState === WebSocket.OPEN) {
+          console.log('[WebRTC] ICE candidate dikirim:', event.candidate.type || 'candidate');
           wsRef.current.send(
             JSON.stringify({
               type: 'webrtc:ice',
@@ -240,86 +365,135 @@ export function useConsultWebRTC({
         }
       };
 
-      const syncConnectionStatus = () => {
-        const state = pc.connectionState || pc.iceConnectionState;
-        setConnectionState(state);
-        if (
-          pc.connectionState === 'connected' ||
-          pc.iceConnectionState === 'connected' ||
-          pc.iceConnectionState === 'completed'
-        ) {
+      pc.onsignalingstatechange = () => {
+        console.log('[WebRTC] onsignalingstatechange:', pc.signalingState);
+      };
+
+      pc.onicegatheringstatechange = () => {
+        console.log('[WebRTC] onicegatheringstatechange:', pc.iceGatheringState);
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const iceState = pc.iceConnectionState;
+        console.log('[WebRTC] oniceconnectionstatechange:', iceState);
+
+        if (iceState === 'connected' || iceState === 'completed') {
+          clearDisconnectTimer();
+          setConnectionState('connected');
+          setConnectionError('');
           setRemoteConnected(true);
-        } else if (
-          pc.connectionState === 'disconnected' ||
-          pc.connectionState === 'failed' ||
-          pc.connectionState === 'closed'
-        ) {
-          setRemoteConnected(false);
+        } else if (iceState === 'checking') {
+          clearDisconnectTimer();
+          setConnectionState('connecting');
+        } else if (iceState === 'disconnected') {
+          setConnectionState('connecting');
+          clearDisconnectTimer();
+          disconnectTimerRef.current = window.setTimeout(() => {
+            if (!pcRef.current || pcRef.current !== pc || !inCallRef.current) return;
+            if (pc.iceConnectionState === 'disconnected') {
+              console.warn('[WebRTC] Status disconnected melewati batas waktu, ditandai gagal.');
+              setConnectionState('failed');
+              setConnectionError(
+                'Koneksi media terputus sementara (>4 detik). Silakan tekan Sambung Ulang.'
+              );
+            }
+          }, DISCONNECT_GRACE_MS);
+        } else if (iceState === 'failed') {
+          clearDisconnectTimer();
+          if (!iceRestartAttemptedRef.current) {
+            iceRestartAttemptedRef.current = true;
+            console.warn('[WebRTC] ICE connection failed — mencoba pc.restartIce() satu kali.');
+            setConnectionState('connecting');
+            try {
+              pc.restartIce();
+              if (role === 'client') {
+                void sendCallerOffer(true);
+              } else if (wsRef.current?.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify({ type: 'webrtc:request-ice-restart' }));
+              }
+            } catch (err) {
+              console.error('[WebRTC] restartIce gagal dijalankan:', err);
+              setConnectionState('failed');
+              setConnectionError(
+                'Koneksi peer-to-peer gagal (ICE failed). Periksa jaringan atau konfigurasi TURN server.'
+              );
+            }
+          } else {
+            console.error('[WebRTC] ICE tetap gagal setelah restartIce.');
+            setConnectionState('failed');
+            setConnectionError(
+              'Koneksi video & audio gagal terhubung setelah mencoba restart ICE. Periksa jaringan/firewall atau aktifkan TURN server.'
+            );
+          }
         }
       };
 
-      pc.onconnectionstatechange = syncConnectionStatus;
-      pc.oniceconnectionstatechange = syncConnectionStatus;
+      pc.onconnectionstatechange = () => {
+        const connState = pc.connectionState;
+        console.log('[WebRTC] onconnectionstatechange:', connState);
+
+        if (connState === 'connected') {
+          clearDisconnectTimer();
+          setConnectionState('connected');
+          setConnectionError('');
+          setRemoteConnected(true);
+        } else if (connState === 'connecting' || connState === 'new') {
+          setConnectionState('connecting');
+        } else if (connState === 'failed') {
+          if (iceRestartAttemptedRef.current) {
+            setConnectionState('failed');
+            setConnectionError(
+              'Koneksi WebRTC gagal terbentuk. Silakan klik Sambung Ulang atau periksa koneksi jaringan.'
+            );
+          }
+        }
+      };
 
       return pc;
     },
-    [attachRemoteStreamToElements, role]
-  );
-
-  const sendConsultantOffer = useCallback(
-    async (ws: WebSocket, forceRebuild = false) => {
-      const stream = localStreamRef.current;
-      if (!stream || !inCallRef.current || ws.readyState !== WebSocket.OPEN) return;
-
-      let pc = pcRef.current;
-      if (
-        !pc ||
-        forceRebuild ||
-        pc.signalingState !== 'stable' ||
-        pc.connectionState === 'failed' ||
-        pc.connectionState === 'closed' ||
-        pc.iceConnectionState === 'failed'
-      ) {
-        pc = setupPeerConnection(stream);
-      }
-
-      setConnectionState('connecting');
-      const offer = await pc.createOffer({ iceRestart: forceRebuild });
-      await pc.setLocalDescription(offer);
-      ws.send(JSON.stringify({ type: 'webrtc:offer', sdp: pc.localDescription }));
-    },
-    [setupPeerConnection]
+    [
+      attachRemoteStreamToElement,
+      clearDisconnectTimer,
+      closePeerConnection,
+      role,
+      roomId,
+      sendCallerOffer,
+    ]
   );
 
   const teardownCall = useCallback(() => {
+    console.log('[WebRTC] Mengakhiri panggilan & membersihkan media/signaling.');
     pendingJoinCallRef.current = null;
     inCallRef.current = false;
+    callSessionIdRef.current = '';
+
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'webrtc:leave-call' }));
     }
+
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
-    if (pcRef.current) {
-      pcRef.current.onicecandidate = null;
-      pcRef.current.ontrack = null;
-      pcRef.current.onconnectionstatechange = null;
-      pcRef.current.oniceconnectionstatechange = null;
-      pcRef.current.close();
-      pcRef.current = null;
+
+    closePeerConnection();
+
+    if (remoteStreamRef.current) {
+      remoteStreamRef.current.getTracks().forEach((t) => t.stop());
+      remoteStreamRef.current = null;
     }
-    pendingIceRef.current = [];
-    remoteStreamRef.current = null;
+
     attachLocalStreamToElement(null);
-    attachRemoteStreamToElements(null);
+    attachRemoteStreamToElement(null);
+
     setInCall(false);
     setRemoteConnected(false);
     setRemoteHasVideo(false);
     setRemoteHasAudio(false);
     setAudioBlocked(false);
     setConnectionState('idle');
-  }, [attachLocalStreamToElement, attachRemoteStreamToElements]);
+    setConnectionError('');
+  }, [attachLocalStreamToElement, attachRemoteStreamToElement, closePeerConnection]);
 
-  // Manage WebSocket connection for room presence, chat, and WebRTC signaling (with keepalive & auto-reconnect)
+  // Kelola koneksi WebSocket untuk presence, chat, dan WebRTC signaling
   useEffect(() => {
     if (!enabled || !roomId) {
       setOnlinePeers([]);
@@ -366,17 +540,24 @@ export function useConsultWebRTC({
               type: 'webrtc:join-call',
               camActive: queued.camActive,
               micActive: queued.micActive,
+              callSessionId: queued.callSessionId,
             })
           );
+          if (role === 'client') {
+            void sendCallerOffer(false);
+          }
         } else if (inCallRef.current) {
-          // Recover active call membership seamlessly after a WS reconnect
           ws.send(
             JSON.stringify({
               type: 'webrtc:join-call',
               camActive: camActiveRef.current,
               micActive: micActiveRef.current,
+              callSessionId: callSessionIdRef.current || peerIdRef.current,
             })
           );
+          if (role === 'client' && !offerCreatedRef.current) {
+            void sendCallerOffer(false);
+          }
         }
 
         pingTimer = window.setInterval(() => {
@@ -410,7 +591,11 @@ export function useConsultWebRTC({
         }
 
         if (data.type === 'room:access-denied') {
-          onAccessDeniedRef.current?.(String(data.reason || 'Akses konsultasi ditolak.'));
+          const reason = String(data.reason || 'Akses konsultasi ditolak.');
+          if (inCallRef.current) {
+            teardownCall();
+          }
+          onAccessDeniedRef.current?.(reason);
           return;
         }
 
@@ -419,96 +604,148 @@ export function useConsultWebRTC({
           return;
         }
 
-        // Serialize all WebRTC SDP/ICE transitions to prevent concurrent signaling races
+        // Serialisasi seluruh transisi SDP/ICE WebRTC agar bebas race condition
         signalingQueueRef.current = signalingQueueRef.current
           .then(async () => {
             if (disposed || wsRef.current !== ws) return;
 
-            if (data.type === 'webrtc:peer-joined') {
-              if (!inCallRef.current || !localStreamRef.current) return;
+            // Abaikan sinyal yang berasal dari diri sendiri
+            if (data.fromPeerId && data.fromPeerId === peerIdRef.current) return;
 
-              if (role === 'consultant') {
-                // Consultant is the deterministic offer initiator
-                await sendConsultantOffer(ws, true);
-              } else {
-                // Client resets stale closed/failed PC if needed and waits for Consultant's offer
-                const pc = pcRef.current;
-                if (!pc || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-                  setupPeerConnection(localStreamRef.current);
-                }
-                setConnectionState('connecting');
+            if (data.type === 'webrtc:peer-joined') {
+              console.log('[WebRTC] Peer bergabung ke panggilan:', data.name, data.role);
+              if (!inCallRef.current || !localStreamRef.current) return;
+              setConnectionState((prev) => (prev === 'connected' ? prev : 'connecting'));
+
+              // Caller ('client') mengirim offer jika belum ada offer aktif pada sesi PC ini
+              if (role === 'client' && pcRef.current && !offerCreatedRef.current) {
+                await sendCallerOffer(false);
               }
               return;
             }
 
-            if (data.type === 'webrtc:request-offer') {
-              if (role === 'consultant' && inCallRef.current && localStreamRef.current) {
-                await sendConsultantOffer(ws, true);
+            if (data.type === 'webrtc:request-ice-restart') {
+              if (role === 'client' && inCallRef.current && pcRef.current) {
+                console.log('[WebRTC] Menerima permintaan ICE restart dari Konsultan.');
+                await sendCallerOffer(true);
               }
               return;
             }
 
             if (data.type === 'webrtc:offer' && data.sdp) {
-              if (!inCallRef.current || !localStreamRef.current) return;
-              // Rebuild clean answerer PC when receiving a fresh offer if current PC isn't cleanly stable
-              let pc = pcRef.current;
-              if (
-                !pc ||
-                pc.connectionState === 'failed' ||
-                pc.connectionState === 'closed' ||
-                pc.signalingState !== 'stable'
-              ) {
-                pc = setupPeerConnection(localStreamRef.current);
+              // Hanya Callee ('consultant') yang menerima offer dari Caller ('client')
+              if (role !== 'consultant') {
+                console.warn('[WebRTC] Mengabaikan offer masuk karena role saat ini adalah caller.');
+                return;
+              }
+              if (data.fromRole && data.fromRole !== 'client') {
+                console.warn('[WebRTC] Mengabaikan offer dari role tidak valid:', data.fromRole);
+                return;
+              }
+              if (!inCallRef.current || !localStreamRef.current) {
+                console.log('[WebRTC] Offer diterima sebelum masuk call, menunggu join-call.');
+                return;
               }
 
+              let pc = pcRef.current;
+              if (!pc || pc.signalingState === 'closed') {
+                pc = createSessionPeerConnection(localStreamRef.current);
+              }
+
+              console.log('[WebRTC] Offer diterima oleh Callee (consultant).');
               setConnectionState('connecting');
+              setConnectionError('');
+
               await pc.setRemoteDescription(
                 new RTCSessionDescription(data.sdp as RTCSessionDescriptionInit)
               );
               await flushPendingIce(pc);
+
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
+              console.log('[WebRTC] Answer dibuat & dikirim oleh Callee (consultant).');
               ws.send(JSON.stringify({ type: 'webrtc:answer', sdp: pc.localDescription }));
               return;
             }
 
             if (data.type === 'webrtc:answer' && data.sdp) {
+              // Hanya Caller ('client') yang menerima answer dari Callee ('consultant')
+              if (role !== 'client') {
+                console.warn('[WebRTC] Mengabaikan answer masuk karena role saat ini adalah callee.');
+                return;
+              }
+              if (data.fromRole && data.fromRole !== 'consultant') {
+                console.warn('[WebRTC] Mengabaikan answer dari role tidak valid:', data.fromRole);
+                return;
+              }
+
               const pc = pcRef.current;
               if (!pc) return;
+
+              console.log('[WebRTC] Answer diterima oleh Caller (client).');
               if (pc.signalingState === 'have-local-offer') {
                 await pc.setRemoteDescription(
                   new RTCSessionDescription(data.sdp as RTCSessionDescriptionInit)
                 );
                 await flushPendingIce(pc);
+              } else {
+                console.log(
+                  '[WebRTC] Answer dilewati karena signalingState:',
+                  pc.signalingState
+                );
               }
               return;
             }
 
             if (data.type === 'webrtc:ice' && data.candidate) {
+              if (data.fromRole && data.fromRole === role) return;
               const candidate = data.candidate as RTCIceCandidateInit;
               const pc = pcRef.current;
-              if (pc && pc.remoteDescription) {
-                await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+              console.log('[WebRTC] ICE candidate diterima dari:', data.fromRole || 'peer');
+
+              if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+                try {
+                  await pc.addIceCandidate(new RTCIceCandidate(candidate));
+                  console.log('[WebRTC] ICE candidate langsung ditambahkan.');
+                } catch (err) {
+                  console.warn('[WebRTC] Gagal menambahkan ICE candidate:', err);
+                }
               } else {
+                console.log(
+                  '[WebRTC] remoteDescription belum terpasang — ICE candidate dimasukkan ke antrean.'
+                );
                 pendingIceRef.current.push(candidate);
               }
               return;
             }
 
             if (data.type === 'webrtc:peer-left') {
+              console.log('[WebRTC] Lawan bicara meninggalkan panggilan.');
+              clearDisconnectTimer();
               setRemoteConnected(false);
               setRemoteHasVideo(false);
               setRemoteHasAudio(false);
-              setConnectionState('waiting');
+              setConnectionError('');
               if (remoteStreamRef.current) {
                 remoteStreamRef.current.getTracks().forEach((t) => t.stop());
                 remoteStreamRef.current = null;
               }
-              attachRemoteStreamToElements(null);
+              attachRemoteStreamToElement(null);
+
+              // Reset RTCPeerConnection bersih agar siap menerima sesi baru saat lawan masuk kembali
+              if (inCallRef.current && localStreamRef.current) {
+                createSessionPeerConnection(localStreamRef.current);
+                setConnectionState('connecting');
+                if (role === 'client') {
+                  await sendCallerOffer(false);
+                }
+              } else {
+                setConnectionState('idle');
+              }
             }
           })
-          .catch(() => {
-            // Keep signaling queue alive even if a single transient SDP/ICE step errors
+          .catch((err) => {
+            console.error('[WebRTC] Kesalahan pada alur signaling:', err);
           });
       };
 
@@ -550,20 +787,23 @@ export function useConsultWebRTC({
     displayName,
     teardownCall,
     flushPendingIce,
-    attachRemoteStreamToElements,
-    setupPeerConnection,
-    sendConsultantOffer,
+    attachRemoteStreamToElement,
+    createSessionPeerConnection,
+    sendCallerOffer,
+    clearDisconnectTimer,
   ]);
 
-  // Keep speaker mute state synced to audio element without restarting WebSocket
+  // Sinkronkan status speaker ke elemen <video> remote secara langsung
   useEffect(() => {
     speakerActiveRef.current = speakerActive;
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.muted = !speakerActive;
+    const videoEl = remoteVideoElRef.current;
+    if (videoEl) {
+      videoEl.muted = !speakerActive;
+      videoEl.volume = speakerActive ? 1 : 0;
     }
   }, [speakerActive]);
 
-  // Sync role label without reconnecting WS
+  // Sinkronkan perubahan roleLabel tanpa memutus WebSocket
   useEffect(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN && roleLabel) {
       wsRef.current.send(
@@ -575,48 +815,34 @@ export function useConsultWebRTC({
     }
   }, [roleLabel]);
 
-  const remotePeer =
-    onlinePeers.find((p) => p.peerId !== peerIdRef.current && p.role !== role) ||
-    onlinePeers.find((p) => p.peerId !== peerIdRef.current);
+  const reversedPeers = [...onlinePeers].reverse();
 
   const remotePeerInCall =
-    onlinePeers.find(
+    reversedPeers.find(
       (p) => p.peerId !== peerIdRef.current && p.role !== role && p.inCall
-    ) || onlinePeers.find((p) => p.peerId !== peerIdRef.current && p.inCall);
+    ) || reversedPeers.find((p) => p.peerId !== peerIdRef.current && p.inCall);
 
-  // Client safety net: if both sides are inCall but WebRTC hasn't connected yet, nudge consultant for an offer
-  useEffect(() => {
-    if (
-      role !== 'client' ||
-      !inCall ||
-      !remotePeerInCall ||
-      remoteConnected ||
-      connectionState === 'connected'
-    ) {
-      return;
-    }
-
-    const timer = window.setInterval(() => {
-      const pc = pcRef.current;
-      if (
-        wsRef.current?.readyState === WebSocket.OPEN &&
-        (!pc || !pc.remoteDescription || pc.connectionState === 'failed')
-      ) {
-        wsRef.current.send(JSON.stringify({ type: 'webrtc:request-offer' }));
-      }
-    }, 2200);
-
-    return () => window.clearInterval(timer);
-  }, [role, inCall, remotePeerInCall, remoteConnected, connectionState]);
+  const remotePeer =
+    remotePeerInCall ||
+    reversedPeers.find((p) => p.peerId !== peerIdRef.current && p.role !== role) ||
+    reversedPeers.find((p) => p.peerId !== peerIdRef.current);
 
   const startCallWithStream = useCallback(
     async (stream: MediaStream, choices: { camera: boolean; microphone: boolean }) => {
+      const sessionId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `call-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      callSessionIdRef.current = sessionId;
       localStreamRef.current = stream;
       attachLocalStreamToElement(stream);
-      setupPeerConnection(stream);
 
       const finalCam = choices.camera && stream.getVideoTracks().length > 0;
       const finalMic = choices.microphone && stream.getAudioTracks().length > 0;
+
+      // 1. Buat RTCPeerConnection 1x per sesi & addTrack semua track lokal SEBELUM createOffer/createAnswer
+      createSessionPeerConnection(stream);
 
       inCallRef.current = true;
       camActiveRef.current = finalCam;
@@ -625,22 +851,32 @@ export function useConsultWebRTC({
       setInCall(true);
       setCamActive(finalCam);
       setMicActive(finalMic);
-      setConnectionState('waiting');
+      setConnectionState('connecting');
+      setConnectionError('');
 
-      // Broadcast join; server notifies both peers (including if partner is already inCall)
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(
           JSON.stringify({
             type: 'webrtc:join-call',
             camActive: finalCam,
             micActive: finalMic,
+            callSessionId: sessionId,
           })
         );
+        // 2. Caller (User / 'client') langsung membuat offer jika berperan sebagai caller
+        if (role === 'client') {
+          await sendCallerOffer(false);
+        }
       } else {
-        pendingJoinCallRef.current = { camActive: finalCam, micActive: finalMic };
+        pendingJoinCallRef.current = {
+          camActive: finalCam,
+          micActive: finalMic,
+          callSessionId: sessionId,
+        };
       }
     },
-    [attachLocalStreamToElement, setupPeerConnection]
+    [attachLocalStreamToElement, createSessionPeerConnection, role, sendCallerOffer]
   );
 
   const reconnectCall = useCallback(() => {
@@ -648,14 +884,17 @@ export function useConsultWebRTC({
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
-    if (role === 'consultant') {
-      void sendConsultantOffer(ws, true);
+    setConnectionState('connecting');
+    setConnectionError('');
+    createSessionPeerConnection(localStreamRef.current);
+
+    if (role === 'client') {
+      void sendCallerOffer(true);
     } else {
-      setupPeerConnection(localStreamRef.current);
-      setConnectionState('connecting');
       ws.send(JSON.stringify({ type: 'webrtc:request-offer' }));
+      ws.send(JSON.stringify({ type: 'webrtc:request-ice-restart' }));
     }
-  }, [role, sendConsultantOffer, setupPeerConnection]);
+  }, [createSessionPeerConnection, role, sendCallerOffer]);
 
   const sendChatMessage = useCallback((text: string) => {
     const clean = text.trim();
@@ -698,20 +937,33 @@ export function useConsultWebRTC({
     setSpeakerActive((prev) => {
       const next = !prev;
       speakerActiveRef.current = next;
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.muted = !next;
+      const videoEl = remoteVideoElRef.current;
+      if (videoEl) {
+        videoEl.muted = !next;
+        videoEl.volume = next ? 1 : 0;
         if (next) {
-          remoteAudioRef.current.play().catch(() => {});
+          videoEl
+            .play()
+            .then(() => setAudioBlocked(false))
+            .catch(() => setAudioBlocked(true));
         }
       }
       return next;
     });
   }, []);
 
+  const uiStatus: UiCallStatus =
+    connectionState === 'connected' || connectionState === 'completed' || remoteConnected
+      ? 'connected'
+      : connectionState === 'failed'
+      ? 'failed'
+      : inCall || connectionState === 'connecting'
+      ? 'connecting'
+      : 'idle';
+
   return {
     localVideoRef,
     remoteVideoRef,
-    remoteAudioRef,
     onlinePeers,
     messages,
     setMessages,
@@ -724,6 +976,8 @@ export function useConsultWebRTC({
     remoteHasAudio,
     audioBlocked,
     connectionState,
+    connectionError,
+    uiStatus,
     remotePeer,
     remotePeerInCall,
     startCallWithStream,

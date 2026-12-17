@@ -110,5 +110,21 @@
       "timestamp": "2026-12-17T05:22:03.289Z"
     }
   ],
-  "safetyReports": []
+  "safetyReports": [],
+  "authActivities": [
+    {
+      "id": "96e7cbc9-70aa-4c30-bd9d-79e3439ed7a9",
+      "userId": "56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "activityType": "register",
+      "ownerName": "KELAS C",
+      "companyName": "CASP",
+      "email": "cidaphaule@gmail.com",
+      "businessType": "Kuliner & F&B",
+      "plan": "lengkap",
+      "identifierUsed": "CASP",
+      "status": "success",
+      "notes": "Pendaftaran akun UMKM (data tersinkronisasi)",
+      "timestamp": "2026-12-11T17:01:50.207Z"
+    }
+  ]
 }

@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import type { ReconciledAccountingSummary } from './accountingEngine';
 import type { Transaction, UserProfile } from '../types';
 
 export function formatIDR(value: number): string {
@@ -9,22 +10,11 @@ export function formatIDR(value: number): string {
   }).format(value);
 }
 
-export interface AccountingSummary {
-  revenue: number;
-  cogs: number;
-  expenses: number;
-  netProfit: number;
-  cashBalance: number;
-  receivables: number;
-  equipment: number;
-  liabilities: number;
-  equity: number;
-  drawings: number;
-}
+export type AccountingSummary = ReconciledAccountingSummary;
 
 export function exportFinancialReportPdf(
   user: UserProfile,
-  summary: AccountingSummary,
+  summary: ReconciledAccountingSummary,
   transactions: Transaction[],
   periodLabel: string
 ) {
@@ -49,7 +39,7 @@ export function exportFinancialReportPdf(
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text('Ringkasan Laba Rugi & Posisi Keuangan', 14, y);
+  doc.text('Ringkasan Laba Rugi & Posisi Keuangan (Neraca Balance)', 14, y);
   y += 7;
 
   doc.setFont('helvetica', 'normal');
@@ -57,19 +47,23 @@ export function exportFinancialReportPdf(
   const rows: [string, string][] = [
     ['Total Pendapatan Penjualan', formatIDR(summary.revenue)],
     ['Harga Pokok Penjualan / Bahan Baku', formatIDR(summary.cogs)],
-    ['Beban Operasional', formatIDR(summary.expenses)],
+    ['Laba Kotor', formatIDR(summary.grossProfit)],
+    ['Beban Operasional & Penyesuaian', formatIDR(summary.expenses)],
     ['Laba / (Rugi) Bersih', formatIDR(summary.netProfit)],
-    ['Saldo Kas / Bank', formatIDR(summary.cashBalance)],
-    ['Piutang Usaha', formatIDR(summary.receivables)],
-    ['Peralatan & Aset Usaha', formatIDR(summary.equipment)],
-    ['Utang / Pinjaman Usaha', formatIDR(summary.liabilities)],
-    ['Ekuitas / Modal Bersih', formatIDR(summary.equity + summary.netProfit - summary.drawings)],
+    ['Saldo Kas / Bank (101)', formatIDR(summary.cashBalance)],
+    ['Piutang Usaha (102)', formatIDR(summary.receivables)],
+    ['Peralatan Bersih (121 - 122)', formatIDR(summary.equipment)],
+    ['TOTAL ASET', formatIDR(summary.totalAssets)],
+    ['Utang Usaha & Pinjaman (201 + 202)', formatIDR(summary.liabilities)],
+    ['Modal Disetor (301)', formatIDR(summary.equity)],
+    ['Prive Pemilik (302)', `(${formatIDR(summary.drawings)})`],
+    ['TOTAL KEWAJIBAN & EKUITAS', formatIDR(summary.totalLiabilitiesAndEquity)],
   ];
 
   rows.forEach(([label, val]) => {
     doc.text(label, 14, y);
     doc.text(val, 196, y, { align: 'right' });
-    y += 6;
+    y += 5.8;
   });
 
   y += 6;
@@ -80,7 +74,7 @@ export function exportFinancialReportPdf(
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  transactions.slice(0, 28).forEach((tx) => {
+  transactions.slice(0, 30).forEach((tx) => {
     if (y > 275) {
       doc.addPage();
       y = 18;

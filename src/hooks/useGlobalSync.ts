@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
-import type { Appointment, Transaction, UserProfile } from '../types';
+import type { Appointment, BookkeepingAdjustments, Transaction, UserProfile } from '../types';
 
 interface UseGlobalSyncOptions {
   token: string | null;
   onUserUpdated: (user: UserProfile) => void;
   onFullTransactionsSync: (transactions: Transaction[]) => void;
   onTransactionCreated: (tx: Transaction) => void;
+  onTransactionUpdated?: (tx: Transaction) => void;
   onTransactionDeleted: (id: string) => void;
+  onAdjustmentsUpdated?: (adjustments: BookkeepingAdjustments) => void;
   onAppointmentEvent?: (appointment: Appointment) => void;
   onSessionInvalid?: () => void;
 }
@@ -28,7 +30,9 @@ export function useGlobalSync({
   onUserUpdated,
   onFullTransactionsSync,
   onTransactionCreated,
+  onTransactionUpdated,
   onTransactionDeleted,
+  onAdjustmentsUpdated,
   onAppointmentEvent,
   onSessionInvalid,
 }: UseGlobalSyncOptions) {
@@ -36,7 +40,9 @@ export function useGlobalSync({
     onUserUpdated,
     onFullTransactionsSync,
     onTransactionCreated,
+    onTransactionUpdated,
     onTransactionDeleted,
+    onAdjustmentsUpdated,
     onAppointmentEvent,
     onSessionInvalid,
   });
@@ -44,7 +50,9 @@ export function useGlobalSync({
     onUserUpdated,
     onFullTransactionsSync,
     onTransactionCreated,
+    onTransactionUpdated,
     onTransactionDeleted,
+    onAdjustmentsUpdated,
     onAppointmentEvent,
     onSessionInvalid,
   };
@@ -67,15 +75,23 @@ export function useGlobalSync({
         .then((data) => {
           if (!disposed && data?.user) {
             callbacksRef.current.onUserUpdated(data.user as UserProfile);
-            return fetch('/api/transactions', {
-              headers: { Authorization: `Bearer ${token}` },
-            })
-              .then((tr) => (tr.ok ? tr.json() : null))
-              .then((txData) => {
-                if (!disposed && txData && Array.isArray(txData.transactions)) {
-                  callbacksRef.current.onFullTransactionsSync(txData.transactions as Transaction[]);
-                }
-              });
+            return Promise.all([
+              fetch('/api/transactions', {
+                headers: { Authorization: `Bearer ${token}` },
+              }).then((tr) => (tr.ok ? tr.json() : null)),
+              fetch('/api/bookkeeping/adjustments', {
+                headers: { Authorization: `Bearer ${token}` },
+              }).then((ar) => (ar.ok ? ar.json() : null)),
+            ]).then(([txData, adjData]) => {
+              if (!disposed && txData && Array.isArray(txData.transactions)) {
+                callbacksRef.current.onFullTransactionsSync(txData.transactions as Transaction[]);
+              }
+              if (!disposed && adjData?.adjustments) {
+                callbacksRef.current.onAdjustmentsUpdated?.(
+                  adjData.adjustments as BookkeepingAdjustments
+                );
+              }
+            });
           }
         })
         .catch((err) => {
@@ -133,6 +149,11 @@ export function useGlobalSync({
           if (Array.isArray(data.transactions)) {
             callbacksRef.current.onFullTransactionsSync(data.transactions as Transaction[]);
           }
+          if (data.adjustments) {
+            callbacksRef.current.onAdjustmentsUpdated?.(
+              data.adjustments as BookkeepingAdjustments
+            );
+          }
           return;
         }
 
@@ -146,8 +167,20 @@ export function useGlobalSync({
           return;
         }
 
+        if (data.type === 'sync:tx-updated' && data.transaction) {
+          callbacksRef.current.onTransactionUpdated?.(data.transaction as Transaction);
+          return;
+        }
+
         if (data.type === 'sync:tx-deleted' && typeof data.transactionId === 'string') {
           callbacksRef.current.onTransactionDeleted(data.transactionId);
+          return;
+        }
+
+        if (data.type === 'sync:adjustments-updated' && data.adjustments) {
+          callbacksRef.current.onAdjustmentsUpdated?.(
+            data.adjustments as BookkeepingAdjustments
+          );
           return;
         }
 

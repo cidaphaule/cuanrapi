@@ -128,10 +128,34 @@ export function MediaPermissionModal({
 
     setRequesting(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: allowCam,
-        audio: allowMic,
-      });
+      const videoConstraint: MediaTrackConstraints | boolean = allowCam
+        ? {
+            facingMode: 'user',
+            width: { ideal: 640, max: 1280 },
+            height: { ideal: 480, max: 720 },
+            frameRate: { ideal: 24, max: 30 },
+          }
+        : false;
+      const audioConstraint: MediaTrackConstraints | boolean = allowMic
+        ? {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          }
+        : false;
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraint,
+          audio: audioConstraint,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: allowCam,
+          audio: allowMic,
+        });
+      }
       onApproved(stream, { camera: allowCam, microphone: allowMic });
     } catch {
       // If user tried camera+mic and camera failed (e.g. desktop without webcam), try audio-only if mic allowed
@@ -139,7 +163,11 @@ export function MediaPermissionModal({
         try {
           const audioFallback = await navigator.mediaDevices.getUserMedia({
             video: false,
-            audio: true,
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
           });
           onApproved(audioFallback, { camera: false, microphone: true });
           return;

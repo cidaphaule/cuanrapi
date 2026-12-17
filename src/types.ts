@@ -24,6 +24,9 @@ export interface UserProfile {
   trialExpiresAt: string;
   paymentStatus: 'trial' | 'active';
   paymentMethod?: 'qris_barcode';
+  consultCallsUsed?: number;
+  loginCount?: number;
+  lastLoginAt?: string;
   hasCompletedTour: boolean;
   createdAt: string;
 }
@@ -41,6 +44,12 @@ export interface Transaction {
   paymentMethod: 'cash' | 'bank' | 'credit';
   notes?: string;
   createdAt: string;
+}
+
+export interface BookkeepingAdjustments {
+  depreciation: number;
+  accruedExpense: number;
+  updatedAt?: string;
 }
 
 export interface Appointment {
@@ -180,6 +189,10 @@ export interface RegisteredBusinessSummary {
   isOnline: boolean;
   inCall: boolean;
   connectedDeviceCount?: number;
+  consultCallsUsed?: number;
+  consultCallLimit?: number | null;
+  loginCount?: number;
+  lastLoginAt?: string;
   createdAt: string;
 }
 
@@ -214,10 +227,36 @@ export interface LiveRoomMonitor {
   companyName: string;
   ownerName: string;
   plan?: SubscriptionPlanId;
+  consultCallsUsed?: number;
+  consultCallLimit?: number | null;
   peers: LiveRoomPeer[];
   inCallCount: number;
   messageCount: number;
   lastMessage?: ConsultMessage;
+}
+
+export type AuthActivityType =
+  | 'register'
+  | 'login'
+  | 'login_failed'
+  | 'logout'
+  | 'password_reset';
+
+export interface AuthActivityRecord {
+  id: string;
+  userId?: string;
+  activityType: AuthActivityType;
+  ownerName: string;
+  companyName: string;
+  email: string;
+  businessType?: string;
+  plan?: SubscriptionPlanId;
+  identifierUsed?: string;
+  status: 'success' | 'failed';
+  notes?: string;
+  deviceLabel?: string;
+  ipAddress?: string;
+  timestamp: string;
 }
 
 export interface FounderOverviewResponse {
@@ -227,6 +266,7 @@ export interface FounderOverviewResponse {
   businesses: RegisteredBusinessSummary[];
   appointments: Appointment[];
   liveRooms: LiveRoomMonitor[];
+  authActivities: AuthActivityRecord[];
 }
 
 

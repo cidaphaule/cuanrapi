@@ -359,9 +359,9 @@ export function BusinessModulesView({
   return (
     <div className="space-y-8 pb-16">
       {/* Header & Dropdown Selector */}
-      <div className="rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/75 p-6 md:p-8">
+      <div className="rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/75 p-4 sm:p-6 md:p-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="max-w-2xl">
+          <div className="max-w-2xl min-w-0">
             <p className="text-xs font-semibold text-[#123499] dark:text-[#5eaf73]">
               {t.modules.badge}
             </p>
@@ -373,7 +373,7 @@ export function BusinessModulesView({
             </p>
           </div>
 
-          <div className="w-full lg:w-96 shrink-0">
+          <div className="w-full lg:w-96 shrink-0 min-w-0">
             <label
               htmlFor="module-select"
               className="block text-xs font-semibold text-[#051650] dark:text-[#eef3ff]/80 mb-1.5"
@@ -407,7 +407,7 @@ export function BusinessModulesView({
       {/* Main Split: Rich Learning Content + AI Study Assistant */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Detailed Sub-Material Content + Illustration + Diagram + Gemini AI Quiz Game */}
-        <div className="lg:col-span-8 space-y-8">
+        <div className="lg:col-span-8 min-w-0 space-y-8">
           <article className="rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/75 overflow-hidden">
             {/* Editorial Illustration Header (Every Module Unique) */}
             <div className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-[#120D54] to-[#123499]">
@@ -842,7 +842,7 @@ export function BusinessModulesView({
         </div>
 
         {/* Right: Real-Time Streaming AI Learning Bot */}
-        <aside className="lg:col-span-4 lg:sticky lg:top-24 rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/85 flex flex-col h-[600px]">
+        <aside className="lg:col-span-4 min-w-0 lg:sticky lg:top-24 rounded-2xl border border-[#123499]/25 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650]/85 flex flex-col h-[520px] sm:h-[600px]">
           <div className="border-b border-[#123499]/15 dark:border-white/10 p-4 sm:p-5 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">

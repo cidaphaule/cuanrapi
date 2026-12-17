@@ -28,7 +28,15 @@ import { PackagesAndConsultationView } from './components/PackagesAndConsultatio
 import { BUSINESS_MODULES } from './data/businessModules';
 import { useGlobalSync } from './hooks/useGlobalSync';
 import { TRANSLATIONS } from './i18n/translations';
-import type { Appointment, FounderSession, Language, Transaction, UserProfile } from './types';
+import { sortTransactionsNewest } from './utils/accountingEngine';
+import type {
+  Appointment,
+  BookkeepingAdjustments,
+  FounderSession,
+  Language,
+  Transaction,
+  UserProfile,
+} from './types';
 
 type ActivePage = 'home' | 'modules' | 'aistudio' | 'bookkeeping' | 'packages' | 'founders' | 'auth';
 
@@ -79,6 +87,10 @@ export default function App() {
   const [founderSession, setFounderSession] = useState<FounderSession | null>(null);
   const [foundersInitialTab, setFoundersInitialTab] = useState<'profile' | 'console'>('profile');
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [adjustments, setAdjustments] = useState<BookkeepingAdjustments>({
+    depreciation: 0,
+    accruedExpense: 0,
+  });
   const [showTour, setShowTour] = useState(false);
   const [globalAccAlert, setGlobalAccAlert] = useState<Appointment | null>(null);
 
@@ -131,13 +143,21 @@ export default function App() {
   useGlobalSync({
     token,
     onUserUpdated: (syncedUser) => setUser(syncedUser),
-    onFullTransactionsSync: (syncedTxs) => setTransactions(syncedTxs),
+    onFullTransactionsSync: (syncedTxs) => setTransactions(sortTransactionsNewest(syncedTxs)),
     onTransactionCreated: (newTx) => {
-      setTransactions((prev) => (prev.some((x) => x.id === newTx.id) ? prev : [newTx, ...prev]));
+      setTransactions((prev) =>
+        prev.some((x) => x.id === newTx.id) ? prev : sortTransactionsNewest([newTx, ...prev])
+      );
+    },
+    onTransactionUpdated: (updatedTx) => {
+      setTransactions((prev) =>
+        sortTransactionsNewest(prev.map((x) => (x.id === updatedTx.id ? updatedTx : x)))
+      );
     },
     onTransactionDeleted: (deletedId) => {
       setTransactions((prev) => prev.filter((x) => x.id !== deletedId));
     },
+    onAdjustmentsUpdated: (syncedAdj) => setAdjustments(syncedAdj),
     onAppointmentEvent: (updatedApp) => {
       if (updatedApp.status === 'confirmed' || updatedApp.status === 'rejected') {
         setGlobalAccAlert(updatedApp);
@@ -147,6 +167,7 @@ export default function App() {
       setToken(null);
       setUser(null);
       setTransactions([]);
+      setAdjustments({ depreciation: 0, accruedExpense: 0 });
       try {
         localStorage.removeItem('cuanrapi_token');
       } catch {
@@ -155,11 +176,12 @@ export default function App() {
     },
   });
 
-  // Restore session and load transactions
+  // Restore session and load transactions & adjustments
   useEffect(() => {
     if (!token) {
       setUser(null);
       setTransactions([]);
+      setAdjustments({ depreciation: 0, accruedExpense: 0 });
       return;
     }
     fetch('/api/auth/me', {
@@ -169,15 +191,21 @@ export default function App() {
       .then((data) => {
         if (data.user) {
           setUser(data.user);
-          return fetch('/api/transactions', {
-            headers: { Authorization: `Bearer ${token}` },
-          })
-            .then((r) => r.json())
-            .then((txData) => {
-              if (Array.isArray(txData.transactions)) {
-                setTransactions(txData.transactions);
-              }
-            });
+          return Promise.all([
+            fetch('/api/transactions', {
+              headers: { Authorization: `Bearer ${token}` },
+            }).then((r) => r.json()),
+            fetch('/api/bookkeeping/adjustments', {
+              headers: { Authorization: `Bearer ${token}` },
+            }).then((r) => (r.ok ? r.json() : null)),
+          ]).then(([txData, adjData]) => {
+            if (Array.isArray(txData?.transactions)) {
+              setTransactions(sortTransactionsNewest(txData.transactions));
+            }
+            if (adjData?.adjustments) {
+              setAdjustments(adjData.adjustments);
+            }
+          });
         }
       })
       .catch(() => {
@@ -255,6 +283,7 @@ export default function App() {
     setToken(null);
     setUser(null);
     setTransactions([]);
+    setAdjustments({ depreciation: 0, accruedExpense: 0 });
     try {
       localStorage.removeItem('cuanrapi_token');
     } catch {
@@ -321,18 +350,18 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#cfe0ff] via-[#dceaff] to-[#c4daff] dark:from-[#00072d] dark:via-[#020c3b] dark:to-[#00072d] text-[#00072d] dark:text-[#eef3ff] transition-colors duration-200 flex flex-col">
+    <div className="min-h-screen overflow-x-clip bg-gradient-to-b from-[#cfe0ff] via-[#dceaff] to-[#c4daff] dark:from-[#00072d] dark:via-[#020c3b] dark:to-[#00072d] text-[#00072d] dark:text-[#eef3ff] transition-colors duration-200 flex flex-col">
       {/* Unified Single-Row Brand Header aligned with Masuk/Daftar & User Profile Dropdown */}
       <header className="sticky top-0 z-40 border-b border-white/15 bg-[#120D54]/95 dark:bg-[#00072d]/95 text-white backdrop-blur-md no-print">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 py-3.5">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 py-3 sm:py-3.5">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
             onClick={() => navigate('home')}
-            className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <CuanRapiLogoMark className="h-7 w-7" />
-            <CuanRapiWordmark className="text-xl sm:text-2xl" />
+            <CuanRapiLogoMark className="h-6 w-6 sm:h-7 sm:w-7" />
+            <CuanRapiWordmark className="text-lg sm:text-2xl" />
           </button>
 
           {/* Zone 2: Primary Nav Menus aligned on the top row */}
@@ -363,7 +392,7 @@ export default function App() {
               </button>
 
               {modulesMenuOpen && (
-                <div className="absolute left-0 top-full mt-3 w-80 max-h-96 overflow-y-auto rounded-xl border border-[#123499]/30 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650] p-2 shadow-xl z-50">
+                <div className="absolute left-0 top-full mt-3 w-[min(calc(100vw-2rem),20rem)] max-h-96 overflow-y-auto rounded-xl border border-[#123499]/30 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650] p-2 shadow-xl z-50">
                   {BUSINESS_MODULES.map((mod) => {
                     const modTitle =
                       language === 'en'
@@ -533,7 +562,7 @@ export default function App() {
                 </button>
 
                 {profileMenuOpen && (
-                  <div className="absolute right-0 top-full mt-3 w-80 sm:w-96 rounded-2xl border border-[#123499]/30 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650] text-[#00072d] dark:text-white shadow-2xl overflow-hidden z-50">
+                  <div className="absolute right-0 top-full mt-3 w-[min(calc(100vw-1.5rem),22rem)] sm:w-96 rounded-2xl border border-[#123499]/30 dark:border-white/15 bg-[#eaf1ff] dark:bg-[#051650] text-[#00072d] dark:text-white shadow-2xl overflow-hidden z-50">
                     {/* User Identity Banner */}
                     <div className="bg-gradient-to-r from-[#120D54] to-[#0a2472] p-4 text-white flex items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -627,7 +656,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigate('auth')}
-                className="rounded-xl bg-white hover:bg-[#dbe7ff] px-4 py-2 text-xs font-bold text-[#0a2472] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="rounded-xl bg-white hover:bg-[#dbe7ff] px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold text-[#0a2472] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t.nav.loginRegister}
               </button>
@@ -760,7 +789,7 @@ export default function App() {
       )}
 
       {/* Main Content Container */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 pt-8">
+      <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 px-3 sm:px-6 pt-6 sm:pt-8">
         {activePage === 'home' && (
           <LandingHero
             t={t}
@@ -789,12 +818,25 @@ export default function App() {
             user={user}
             token={token}
             transactions={transactions}
+            adjustments={adjustments}
             initialTab={bookkeepingTab}
             onTabChange={setBookkeepingTab}
-            onTransactionAdded={(tx) => setTransactions((prev) => [tx, ...prev])}
+            onTransactionAdded={(tx) =>
+              setTransactions((prev) =>
+                prev.some((item) => item.id === tx.id)
+                  ? prev
+                  : sortTransactionsNewest([tx, ...prev])
+              )
+            }
+            onTransactionUpdated={(tx) =>
+              setTransactions((prev) =>
+                sortTransactionsNewest(prev.map((item) => (item.id === tx.id ? tx : item)))
+              )
+            }
             onTransactionDeleted={(id) =>
               setTransactions((prev) => prev.filter((item) => item.id !== id))
             }
+            onAdjustmentsUpdated={setAdjustments}
             onGoToAuth={() => navigate('auth')}
           />
         )}
