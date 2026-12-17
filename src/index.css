@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --color-1: #120D54;
+    --font-serif-brand: 'Poppins', system-ui, sans-serif;
+    --font-display: 'Poppins', system-ui, sans-serif;
+    --font-body: 'Poppins', system-ui, sans-serif;
+    --font-mono-num: 'JetBrains Mono', monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-serif-brand {
+  font-family: var(--font-serif-brand);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono-num);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes marquee-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee-scroll 26s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee {
+    animation: none;
+  }
+}
+
+@media print {
+  header,
+  nav,
+  aside,
+  .no-print {
+    display: none !important;
+  }
+  .print-only-full {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #00072d !important;
+  }
+}
+
+@media (pointer: fine) {
+  .cuanrapi-coin-cursor-active,
+  .cuanrapi-coin-cursor-active * {
+    cursor: none !important;
+  }
+
+  .cuanrapi-coin-cursor-active input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]),
+  .cuanrapi-coin-cursor-active textarea,
+  .cuanrapi-coin-cursor-active [contenteditable="true"] {
+    cursor: text !important;
+  }
+}
+
+@keyframes coin-burst-fly {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(0px, 0px, 0) scale(0.75) rotate(0deg);
+  }
+  35% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--tx) * 0.65), calc(var(--ty) * 0.65), 0) scale(1.08) rotate(calc(var(--rot) * 0.55));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--tx), var(--ty), 0) scale(0.55) rotate(var(--rot));
+  }
+}
+
+.animate-coin-burst {
+  animation: coin-burst-fly var(--dur, 640ms) cubic-bezier(0.18, 0.85, 0.32, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-coin-burst {
+    animation: none;
+    opacity: 0;
+  }
+}
+

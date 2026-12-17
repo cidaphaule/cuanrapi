@@ -1,0 +1,114 @@
+{
+  "users": [
+    {
+      "id": "56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "ownerName": "KELAS C",
+      "companyName": "CASP",
+      "email": "cidaphaule@gmail.com",
+      "personalPhone": "08777167891",
+      "address": "UNJ",
+      "businessType": "Kuliner & F&B",
+      "plan": "lengkap",
+      "trialExpiresAt": "2027-03-11T17:01:50.207Z",
+      "paymentStatus": "active",
+      "hasCompletedTour": true,
+      "createdAt": "2026-12-11T17:01:50.207Z",
+      "passwordHash": "0e2c21d5dcc5a813015cee14ad44ccbd59285d2a8189535f7fa9ae5eb883baf1a4133e35e4a90bc17dc8da7324f3fd092fd674ed8dfcf32a470d2100c7e14c27",
+      "passwordSalt": "cef603820cc4fe8bf6b849d65c47f7a6",
+      "securityCode": "446418",
+      "paymentMethod": "qris_barcode"
+    }
+  ],
+  "sessions": [
+    {
+      "token": "b5584a0b1fdc8648557f3186a190e8e46c89b7ba093c1462161a73c19b61b19f",
+      "userId": "56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "createdAt": "2026-12-11T17:01:50.207Z"
+    }
+  ],
+  "founderSessions": [
+    {
+      "token": "324055ef183c38e09f0ae864ab8a9b68ed192b94743d5db5eeccbc197e1b0f43",
+      "founderName": "Davina Alegra Saragih",
+      "roleTitle": "Chief Operating Officer & Client Experience",
+      "createdAt": "2026-12-17T05:21:24.643Z"
+    }
+  ],
+  "transactions": [
+    {
+      "id": "a7acef04-3d3e-49c7-bd76-7a850f642938",
+      "userId": "56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "date": "2026-12-11",
+      "presetKey": "cash_sales",
+      "description": "Penjualan Produk / Jasa (Lunas)",
+      "category": "revenue",
+      "debitAccount": "101 - Kas / Bank",
+      "creditAccount": "401 - Pendapatan Penjualan",
+      "amount": 50000,
+      "paymentMethod": "cash",
+      "notes": "Nota#001",
+      "createdAt": "2026-12-11T17:04:37.244Z"
+    },
+    {
+      "id": "a3ad38ba-96fd-44ed-909d-5e5e50a293ad",
+      "userId": "56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "date": "2026-12-11",
+      "presetKey": "business_loan",
+      "description": "Terima Pinjaman Modal / Utang Usaha",
+      "category": "liability",
+      "debitAccount": "101 - Kas / Bank",
+      "creditAccount": "201 - Utang Usaha / Pinjaman",
+      "amount": 50000,
+      "paymentMethod": "bank",
+      "createdAt": "2026-12-11T17:05:12.799Z"
+    },
+    {
+      "id": "7def09aa-44b3-4dd3-aa98-f575a29f3d91",
+      "userId": "56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "date": "2026-12-11",
+      "presetKey": "business_loan",
+      "description": "Terima Pinjaman Modal / Utang Usaha",
+      "category": "liability",
+      "debitAccount": "101 - Kas / Bank",
+      "creditAccount": "201 - Utang Usaha / Pinjaman",
+      "amount": 50000000,
+      "paymentMethod": "bank",
+      "notes": "Bank Mandiri",
+      "createdAt": "2026-12-11T17:05:36.602Z"
+    }
+  ],
+  "appointments": [
+    {
+      "id": "2e5ede97-ceb5-45db-8b2f-a9460f2c16a4",
+      "userId": "56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "companyName": "CASP",
+      "ownerName": "KELAS C",
+      "date": "2026-12-12",
+      "time": "00:25",
+      "topic": "Arus kas bulan ini",
+      "consultantName": "Davina Alegra Saragih",
+      "status": "rejected",
+      "roomId": "room-56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "createdAt": "2026-12-11T17:23:29.316Z"
+    }
+  ],
+  "messages": [
+    {
+      "id": "9631495f-1cba-4af5-ba7e-a01266d3ed54",
+      "roomId": "room-56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "senderRole": "consultant",
+      "senderName": "Tim Konsultan Cuanrapi",
+      "text": "Selamat datang KELAS C (CASP)! Silakan chat di sini untuk menyepakati jadwal konsultasi tatap muka virtual dengan founder kami.",
+      "timestamp": "2026-12-11T17:01:50.207Z"
+    },
+    {
+      "id": "e6d7c2eb-cfca-4f7c-afd3-b58c846d814b",
+      "roomId": "room-56d25791-af0a-4a90-8039-b1e5d602f84c",
+      "senderRole": "consultant",
+      "senderName": "Davina Alegra Saragih",
+      "text": "hallo",
+      "timestamp": "2026-12-17T05:22:03.289Z"
+    }
+  ],
+  "safetyReports": []
+}

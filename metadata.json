@@ -1,0 +1,6 @@
+{
+  "name": "Cuanrapi",
+  "description": "Layanan pembukuan dan pengelolaan keuangan sederhana untuk UMKM.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
